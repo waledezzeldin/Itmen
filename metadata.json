@@ -1,0 +1,6 @@
+{
+  "name": "Itmen (اطمّن) — Care-Circle Mental Health Follow-Up",
+  "description": "Bilingual Arabic/English AI care-circle platform connecting patients, trusted relatives, clinicians, and operations for safe daily follow-up between visits.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

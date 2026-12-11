@@ -1,0 +1,65 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #F3F6F7;
+  --surface: #FFFFFF;
+  --ink: #12232B;
+  --ink-2: #3D4F58;
+  --mute: #55666F;
+  --line: #D7E1E5;
+  --primary: #1E5B74;
+  --primary-soft: #E3EEF2;
+  --warm: #E0895F;
+  --danger: #B9442F;
+  --risk-yellow: #B7860B;
+  --risk-orange: #C8641E;
+}
+
+.dark {
+  --bg: #0F1A1F;
+  --surface: #17262D;
+  --ink: #E6EEF1;
+  --ink-2: #B5C4CB;
+  --mute: #93A5AE;
+  --line: #2A3B43;
+  --primary: #6FB3CF;
+  --primary-soft: #1D3640;
+  --warm: #F0A47F;
+  --danger: #F08A73;
+  --risk-yellow: #E6BE5A;
+  --risk-orange: #F0A060;
+}
+
+@layer base {
+  html {
+    font-family: 'Readex Pro', system-ui, -apple-system, sans-serif;
+    background-color: var(--bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    color: var(--ink);
+    min-height: 100vh;
+  }
+
+  .font-mono, .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-code {
+    font-family: 'IBM Plex Mono', monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

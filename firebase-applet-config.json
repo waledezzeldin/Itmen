@@ -1,0 +1,12 @@
+{
+  "projectId": "cupachat",
+  "appId": "1:175296044576:web:484a7db5f02f3e2ceb2645",
+  "apiKey": "AIzaSyCCgFNynxR5yJhfNhIUZjpgdtFiZApRoR4",
+  "authDomain": "cupachat.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-5d2d6c61-5497-488c-a1d3-86e8a85d040d",
+  "storageBucket": "cupachat.firebasestorage.app",
+  "messagingSenderId": "175296044576",
+  "measurementId": "",
+  "oAuthClientId": "175296044576-jqqt32fiq2nhfrmb6bsi3fv00r9ub7r5.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
+}

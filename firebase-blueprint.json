@@ -1,0 +1,355 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Core user preferences and non-PII account metadata",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "locale": { "type": "string", "enum": ["ar", "en"] },
+        "dialect": { "type": "string", "enum": ["egyptian", "gulf", "msa", "english"] },
+        "country": { "type": "string", "enum": ["EG", "AE", "SA"] },
+        "checkinTime": { "type": "string", "minLength": 4, "maxLength": 10 },
+        "reminderEnabled": { "type": "boolean" },
+        "consentVersion": { "type": "integer" },
+        "consentSignedAt": { "type": "string", "maxLength": 40 },
+        "isDoctor": { "type": "boolean" },
+        "doctorStatus": { "type": "string", "enum": ["none", "pending", "verified", "rejected"] },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "locale", "dialect", "country", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document storing user phone and contact details",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 24 },
+        "email": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt", "updatedAt"]
+    },
+    "DoctorProfile": {
+      "title": "DoctorProfile",
+      "description": "Clinician registration and admin verification record",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "licenseNo": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "authority": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "country": { "type": "string", "enum": ["EG", "AE", "SA"] },
+        "clinicName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["pending", "verified", "rejected"] },
+        "verifiedBy": { "type": "string", "maxLength": 128 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "licenseNo", "authority", "country", "clinicName", "status", "createdAt", "updatedAt"]
+    },
+    "CareLink": {
+      "title": "CareLink",
+      "description": "Consented revocable care-circle relationship between subject and doctor or relative",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 280, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["doctor", "relative"] },
+        "relation": { "type": "string", "maxLength": 40 },
+        "permissions": { "type": "object" },
+        "status": { "type": "string", "enum": ["pending", "active", "revoked", "suspended"] },
+        "consentVersion": { "type": "integer" },
+        "inviteCode": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "subjectUid", "memberUid", "subjectName", "memberName", "type", "permissions", "status", "consentVersion", "createdAt", "updatedAt"]
+    },
+    "CareInvite": {
+      "title": "CareInvite",
+      "description": "Single-use invite code for linking doctor, relative, or patient",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 6, "maxLength": 16, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "creatorRole": { "type": "string", "enum": ["subject", "doctor"] },
+        "targetType": { "type": "string", "enum": ["doctor", "relative", "patient"] },
+        "relation": { "type": "string", "maxLength": 40 },
+        "permissions": { "type": "object" },
+        "status": { "type": "string", "enum": ["open", "accepted", "confirmed", "revoked"] },
+        "acceptedByUid": { "type": "string", "maxLength": 128 },
+        "acceptedByName": { "type": "string", "maxLength": 80 },
+        "expiresAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "creatorUid", "creatorName", "creatorRole", "targetType", "status", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "SubjectRecord": {
+      "title": "SubjectRecord",
+      "description": "Clinical follow-up hub for a user",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "country": { "type": "string", "enum": ["EG", "AE", "SA"] },
+        "dialect": { "type": "string", "enum": ["egyptian", "gulf", "msa", "english"] },
+        "protocolIds": { "type": "array" },
+        "consent": { "type": "object" },
+        "currentRiskLevel": { "type": "integer" },
+        "nextAppointmentAt": { "type": "string", "maxLength": 40 },
+        "lastCheckinDate": { "type": "string", "maxLength": 20 },
+        "lastMood": { "type": "number" },
+        "lastSleep": { "type": "number" },
+        "missedStreak": { "type": "integer" },
+        "isSyntheticDemo": { "type": "boolean" },
+        "demoOwnerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "country", "dialect", "protocolIds", "consent", "currentRiskLevel", "createdAt", "updatedAt"]
+    },
+    "DailyCheckin": {
+      "title": "DailyCheckin",
+      "description": "Daily check-in answers, deterministic scores, and assessed risk level",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9\\-]+$" },
+        "answers": { "type": "array" },
+        "scores": { "type": "object" },
+        "freeText": { "type": "string", "maxLength": 2000 },
+        "riskLevel": { "type": "integer" },
+        "riskReasons": { "type": "array" },
+        "riskSource": { "type": "string", "enum": ["rules", "llm", "combined"] },
+        "missed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "answers", "scores", "riskLevel", "riskReasons", "riskSource", "missed", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Free talk conversation turn between user and agent",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["user", "agent"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "riskLevel": { "type": "integer" },
+        "riskReason": { "type": "string", "maxLength": 400 },
+        "dayKey": { "type": "string", "maxLength": 10 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["role", "text", "riskLevel", "dayKey", "createdAt"]
+    },
+    "ClinicalAlert": {
+      "title": "ClinicalAlert",
+      "description": "Yellow, orange, or red risk alert for doctor triage",
+      "type": "object",
+      "properties": {
+        "level": { "type": "integer" },
+        "reasons": { "type": "array" },
+        "source": { "type": "string", "enum": ["rules", "llm", "combined", "relative_concern"] },
+        "safetyScreenShown": { "type": "boolean" },
+        "ackAt": { "type": "string", "maxLength": 40 },
+        "ackByUid": { "type": "string", "maxLength": 128 },
+        "doctorNote": { "type": "string", "maxLength": 1000 },
+        "contactCalledBack": { "type": "boolean" },
+        "deliveries": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["level", "reasons", "source", "safetyScreenShown", "createdAt", "updatedAt"]
+    },
+    "RelativeAlertNotice": {
+      "title": "RelativeAlertNotice",
+      "description": "De-identified red alert notice delivered to trusted relative with zero clinical detail",
+      "type": "object",
+      "properties": {
+        "subjectUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "relativeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "alertId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "country": { "type": "string", "enum": ["EG", "AE", "SA"] },
+        "emergencyNumber": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["sent", "acknowledged"] },
+        "calledAndOk": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subjectUid", "subjectName", "relativeUid", "alertId", "country", "emergencyNumber", "status", "createdAt", "updatedAt"]
+    },
+    "Appointment": {
+      "title": "Appointment",
+      "description": "Scheduled clinical visit triggering relative reports and pre-visit summaries",
+      "type": "object",
+      "properties": {
+        "at": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "doctorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["scheduled", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["at", "doctorUid", "doctorName", "status", "createdAt", "updatedAt"]
+    },
+    "RelativeReport": {
+      "title": "RelativeReport",
+      "description": "Observer pre-session or ad-hoc concern report submitted by a trusted relative",
+      "type": "object",
+      "properties": {
+        "relativeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "relativeName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["pre_session", "concern"] },
+        "appointmentId": { "type": "string", "maxLength": 128 },
+        "answers": { "type": "array" },
+        "concernChips": { "type": "array" },
+        "freeText": { "type": "string", "maxLength": 2000 },
+        "riskLevel": { "type": "integer" },
+        "riskReasons": { "type": "array" },
+        "submittedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["relativeUid", "relativeName", "type", "answers", "riskLevel", "riskReasons", "submittedAt", "createdAt"]
+    },
+    "PreVisitSummary": {
+      "title": "PreVisitSummary",
+      "description": "AI-generated pre-visit clinical synthesis with citations and discrepancies",
+      "type": "object",
+      "properties": {
+        "period": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "text": { "type": "string", "minLength": 10, "maxLength": 6000 },
+        "trendSummary": { "type": "string", "maxLength": 1500 },
+        "discrepancies": { "type": "array" },
+        "suggestedQuestions": { "type": "array" },
+        "citations": { "type": "array" },
+        "modelVersion": { "type": "string", "maxLength": 80 },
+        "promptVersion": { "type": "string", "maxLength": 40 },
+        "generatedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["period", "text", "discrepancies", "suggestedQuestions", "citations", "modelVersion", "promptVersion", "generatedAt", "createdAt"]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Country-specific emergency numbers, hotlines, and consent version",
+      "type": "object",
+      "properties": {
+        "country": { "type": "string", "enum": ["EG", "AE", "SA"] },
+        "emergencyAmbulance": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "emergencyPolice": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "mentalHealthHotline": { "type": "string", "minLength": 2, "maxLength": 30 },
+        "consentVersion": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["country", "emergencyAmbulance", "emergencyPolice", "mentalHealthHotline", "consentVersion", "updatedAt"]
+    },
+    "Clinic": {
+      "title": "Clinic",
+      "description": "Registered partner clinic for admin business console",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "country": { "type": "string", "enum": ["EG", "AE", "SA"] },
+        "plan": { "type": "string", "enum": ["starter", "clinic", "hospital"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "doctorsCount": { "type": "integer" },
+        "activeUsersCount": { "type": "integer" },
+        "mrrUsd": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "country", "plan", "status", "doctorsCount", "activeUsersCount", "mrrUsd", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Non-clinical access and action audit log",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "subjectUid": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "at": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "action", "at"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile preferences (owner and admin only)"
+    },
+    "/users/{uid}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated user PII contact document"
+    },
+    "/doctors/{uid}": {
+      "schema": { "$ref": "#/entities/DoctorProfile" },
+      "description": "Doctor license registration and verification status"
+    },
+    "/links/{linkId}": {
+      "schema": { "$ref": "#/entities/CareLink" },
+      "description": "Care-circle links with deterministic IDs ({subjectUid}_{memberUid}_{type})"
+    },
+    "/invites/{code}": {
+      "schema": { "$ref": "#/entities/CareInvite" },
+      "description": "Single-use care-circle invite codes"
+    },
+    "/subjects/{subjectUid}": {
+      "schema": { "$ref": "#/entities/SubjectRecord" },
+      "description": "Clinical follow-up hub for each subject"
+    },
+    "/subjects/{subjectUid}/checkins/{dateId}": {
+      "schema": { "$ref": "#/entities/DailyCheckin" },
+      "description": "Daily check-ins and deterministic scale scores"
+    },
+    "/subjects/{subjectUid}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Free talk conversation logs"
+    },
+    "/subjects/{subjectUid}/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/ClinicalAlert" },
+      "description": "Risk alerts for doctor review"
+    },
+    "/subjects/{subjectUid}/appointments/{appointmentId}": {
+      "schema": { "$ref": "#/entities/Appointment" },
+      "description": "Scheduled doctor appointments"
+    },
+    "/subjects/{subjectUid}/relativeReports/{reportId}": {
+      "schema": { "$ref": "#/entities/RelativeReport" },
+      "description": "Relative pre-session and concern reports"
+    },
+    "/subjects/{subjectUid}/summaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/PreVisitSummary" },
+      "description": "AI-generated pre-visit summaries"
+    },
+    "/relativeAlerts/{noticeId}": {
+      "schema": { "$ref": "#/entities/RelativeAlertNotice" },
+      "description": "Sanitized non-clinical red alert notices for relatives"
+    },
+    "/platformConfig/{country}": {
+      "schema": { "$ref": "#/entities/PlatformConfig" },
+      "description": "Country emergency numbers and consent versions"
+    },
+    "/clinics/{clinicId}": {
+      "schema": { "$ref": "#/entities/Clinic" },
+      "description": "Partner clinics managed by Admin"
+    },
+    "/auditLog/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Audit trail of clinical views, approvals, and link revocations"
+    }
+  }
+}
