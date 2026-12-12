@@ -2,30 +2,52 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg: #F3F6F7;
+  --bg: #F4F7F6;
   --surface: #FFFFFF;
-  --ink: #12232B;
-  --ink-2: #3D4F58;
-  --mute: #55666F;
-  --line: #D7E1E5;
-  --primary: #1E5B74;
-  --primary-soft: #E3EEF2;
-  --warm: #E0895F;
+  --surface-tint: #FBFDFC;
+  --ink: #13252C;
+  --ink-2: #3B5058;
+  --mute: #5B7078;
+  --line: #DCE5E7;
+
+  /* Calm-Playful Botanical & Horizon Palette */
+  --primary: #1B7A7E;       /* Seafoam Teal */
+  --primary-soft: #DEF1EF;
+  --sage: #3F8F72;          /* Meadow Sage */
+  --sage-soft: #E0F3EB;
+  --warm: #DE8352;          /* Sunlit Apricot */
+  --warm-soft: #FCECE2;
+  --lavender: #6F68AE;      /* Twilight Lavender */
+  --lavender-soft: #ECEAF8;
+  --sky: #3D84B8;           /* Morning Sky */
+  --sky-soft: #E3F0FA;
+
   --danger: #B9442F;
   --risk-yellow: #B7860B;
   --risk-orange: #C8641E;
 }
 
 .dark {
-  --bg: #0F1A1F;
-  --surface: #17262D;
-  --ink: #E6EEF1;
-  --ink-2: #B5C4CB;
-  --mute: #93A5AE;
-  --line: #2A3B43;
-  --primary: #6FB3CF;
-  --primary-soft: #1D3640;
-  --warm: #F0A47F;
+  --bg: #0D181C;
+  --surface: #15242A;
+  --surface-tint: #192B32;
+  --ink: #E8F0F2;
+  --ink-2: #B6C7CE;
+  --mute: #8FA4AD;
+  --line: #273A42;
+
+  /* Dark-mode optically compensated calm pastels */
+  --primary: #5EC2C4;
+  --primary-soft: #18363A;
+  --sage: #6CC4A2;
+  --sage-soft: #18352C;
+  --warm: #F0A178;
+  --warm-soft: #36251D;
+  --lavender: #A69FE0;
+  --lavender-soft: #26233D;
+  --sky: #74B5E3;
+  --sky-soft: #192E3F;
+
   --danger: #F08A73;
   --risk-yellow: #E6BE5A;
   --risk-orange: #F0A060;
@@ -42,6 +64,11 @@
   body {
     margin: 0;
     background-color: var(--bg);
+    background-image:
+      radial-gradient(circle at 12% 8%, color-mix(in srgb, var(--primary-soft) 55%, transparent) 0%, transparent 42%),
+      radial-gradient(circle at 88% 18%, color-mix(in srgb, var(--warm-soft) 45%, transparent) 0%, transparent 38%),
+      radial-gradient(circle at 50% 92%, color-mix(in srgb, var(--lavender-soft) 40%, transparent) 0%, transparent 45%);
+    background-attachment: fixed;
     color: var(--ink);
     min-height: 100vh;
   }
@@ -54,6 +81,18 @@
     font-family: 'IBM Plex Mono', monospace;
     font-variant-numeric: tabular-nums;
   }
+
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 @media (prefers-reduced-motion: reduce) {

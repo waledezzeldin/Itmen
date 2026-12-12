@@ -1,5 +1,7 @@
 import { CountryCode, PlatformConfig } from './types';
 
+export const DEFAULT_TRIAL_DAYS = 14;
+
 export const BUNDLED_SAFETY_CONFIG: Record<CountryCode, PlatformConfig> = {
   EG: {
     country: 'EG',
@@ -7,6 +9,7 @@ export const BUNDLED_SAFETY_CONFIG: Record<CountryCode, PlatformConfig> = {
     emergencyPolice: '122',
     mentalHealthHotline: '16328',
     consentVersion: 2,
+    trialDays: DEFAULT_TRIAL_DAYS,
   },
   AE: {
     country: 'AE',
@@ -14,6 +17,7 @@ export const BUNDLED_SAFETY_CONFIG: Record<CountryCode, PlatformConfig> = {
     emergencyPolice: '999',
     mentalHealthHotline: '8004673',
     consentVersion: 2,
+    trialDays: DEFAULT_TRIAL_DAYS,
   },
   SA: {
     country: 'SA',
@@ -21,6 +25,7 @@ export const BUNDLED_SAFETY_CONFIG: Record<CountryCode, PlatformConfig> = {
     emergencyPolice: '911',
     mentalHealthHotline: '920033360',
     consentVersion: 2,
+    trialDays: DEFAULT_TRIAL_DAYS,
   },
 };
 

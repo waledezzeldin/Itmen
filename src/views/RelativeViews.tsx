@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Phone, ShieldAlert, CheckCircle2, HeartHandshake, Calendar, AlertCircle } from 'lucide-react';
+import { ShieldAlert, CheckCircle2, HeartHandshake, Calendar, AlertCircle } from 'lucide-react';
 import { BUNDLED_SAFETY_CONFIG } from '../shared/safetyConfig';
 import { CONCERN_CHIPS, RELATIVE_PRE_SESSION_QUESTIONS } from '../shared/questionBank';
 import { t } from '../shared/i18n';
@@ -20,6 +20,13 @@ import {
 } from '../lib/repository';
 import { submitRelativeConcernToAgent } from '../lib/agentClient';
 import { BackIcon, Button, Card, CheckinProgress } from '../components/ui';
+
+const AVATAR_TONES = [
+  { bg: 'var(--sky-soft)', fg: 'var(--sky)' },
+  { bg: 'var(--sage-soft)', fg: 'var(--sage)' },
+  { bg: 'var(--lavender-soft)', fg: 'var(--lavender)' },
+  { bg: 'var(--warm-soft)', fg: 'var(--warm)' },
+];
 
 export function RelativePortal({
   uid,
@@ -126,6 +133,12 @@ export function RelativePortal({
   if (mode === 'pre_session' && selectedLink) {
     const isOpenStep = qIdx >= RELATIVE_PRE_SESSION_QUESTIONS.length;
     const currentQ = RELATIVE_PRE_SESSION_QUESTIONS[qIdx];
+    const optTones = [
+      { soft: 'var(--sage-soft)', accent: 'var(--sage)' },
+      { soft: 'var(--sky-soft)', accent: 'var(--sky)' },
+      { soft: 'var(--warm-soft)', accent: 'var(--warm)' },
+      { soft: 'var(--lavender-soft)', accent: 'var(--lavender)' },
+    ];
 
     return (
       <div className="max-w-lg mx-auto space-y-6">
@@ -155,12 +168,13 @@ export function RelativePortal({
             <p className="text-xs text-[var(--mute)]">
               {selectedLink.subjectName} · {locale === 'ar' ? 'تقرير ما قبل الجلسة' : 'Pre-session observer report'}
             </p>
-            <h2 className="text-2xl font-semibold leading-snug">
+            <h2 className="text-2xl font-semibold leading-snug text-balance">
               {locale === 'ar' ? currentQ.promptAr : currentQ.promptEn}
             </h2>
             <div className="space-y-3">
-              {currentQ.options.map((opt) => {
+              {currentQ.options.map((opt, idx) => {
                 const selected = answers.find((a) => a.questionId === currentQ.id)?.value === opt.value;
+                const tone = optTones[idx % optTones.length];
                 return (
                   <button
                     key={opt.value}
@@ -174,11 +188,12 @@ export function RelativePortal({
                         score: opt.score,
                       });
                       setAnswers(next);
-                      setTimeout(() => setQIdx((i) => i + 1), 250);
+                      setTimeout(() => setQIdx((i) => i + 1), 220);
                     }}
-                    className={`w-full min-h-[56px] px-4 py-3 rounded-[14px] border text-start transition-colors cursor-pointer ${
+                    style={selected ? { backgroundColor: tone.soft, borderColor: tone.accent } : undefined}
+                    className={`w-full min-h-[56px] px-4 py-3 rounded-[18px] border text-start transition-all duration-150 active:scale-[0.99] cursor-pointer ${
                       selected
-                        ? 'bg-[var(--primary-soft)] border-[var(--primary)] text-[var(--primary)] font-semibold'
+                        ? 'text-[var(--ink)] font-semibold'
                         : 'bg-[var(--surface)] border-[var(--line)] hover:border-[var(--primary)]/50'
                     }`}
                   >
@@ -190,7 +205,7 @@ export function RelativePortal({
           </div>
         ) : (
           <div className="space-y-5">
-            <h2 className="text-2xl font-semibold">
+            <h2 className="text-2xl font-semibold text-balance">
               {locale === 'ar' ? 'في حاجة عايز الدكتور يعرفها؟' : 'Anything else you want the doctor to know?'}
             </h2>
             <p className="text-sm text-[var(--mute)]">
@@ -204,7 +219,7 @@ export function RelativePortal({
               onChange={(e) => setOpenNote(e.target.value)}
               maxLength={1500}
               placeholder={locale === 'ar' ? 'اكتب ملاحظاتك باختصار…' : 'Write any brief observations…'}
-              className="w-full p-4 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]"
+              className="w-full p-4 rounded-[18px] border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]"
             />
             <Button
               variant="primary"
@@ -273,10 +288,10 @@ export function RelativePortal({
                     prev.includes(chip.id) ? prev.filter((x) => x !== chip.id) : [...prev, chip.id]
                   )
                 }
-                className={`min-h-[44px] px-4 rounded-full border text-sm font-medium cursor-pointer transition-colors ${
+                className={`min-h-[44px] px-4 rounded-full border text-sm font-medium cursor-pointer active:scale-[0.98] transition-all ${
                   active
-                    ? 'bg-[var(--primary-soft)] border-[var(--primary)] text-[var(--primary)]'
-                    : 'bg-[var(--surface)] border-[var(--line)] text-[var(--ink)]'
+                    ? 'bg-[var(--warm-soft)] border-[var(--warm)] text-[var(--ink)] font-semibold'
+                    : 'bg-[var(--surface)] border-[var(--line)] text-[var(--ink)] hover:border-[var(--warm)]/50'
                 }`}
               >
                 {locale === 'ar' ? chip.labelAr : chip.labelEn}
@@ -291,10 +306,10 @@ export function RelativePortal({
           onChange={(e) => setConcernText(e.target.value)}
           maxLength={1500}
           placeholder={locale === 'ar' ? 'احكيلنا باختصار إيه اللي لاحظته…' : 'Briefly describe what you noticed…'}
-          className="w-full p-4 rounded-[16px] border border-[var(--line)] bg-[var(--surface)]"
+          className="w-full p-4 rounded-[18px] border border-[var(--line)] bg-[var(--surface)]"
         />
 
-        <div className="flex items-center justify-between p-4 rounded-[14px] bg-[var(--danger)]/10 border border-[var(--danger)]/30 text-sm">
+        <div className="flex items-center justify-between p-4 rounded-[16px] bg-[var(--danger)]/10 border border-[var(--danger)]/30 text-sm">
           <span className="text-[var(--ink)]">
             {locale === 'ar' ? 'لو في خطر دلوقتي، كلّم الطوارئ' : 'If in immediate danger, call emergency'}
           </span>
@@ -304,7 +319,7 @@ export function RelativePortal({
         </div>
 
         <Button
-          variant="primary"
+          variant="warm"
           className="w-full"
           disabled={submitting || (concernChips.length === 0 && !concernText.trim())}
           onClick={async () => {
@@ -350,13 +365,21 @@ export function RelativePortal({
   if (mode === 'done') {
     return (
       <div className="max-w-md mx-auto space-y-6 text-center py-6">
-        <div className="w-14 h-14 rounded-full bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center mx-auto">
-          <CheckCircle2 className="w-7 h-7" strokeWidth={1.75} />
+        <div
+          className="rounded-[26px] border border-[var(--line)] p-7 space-y-4"
+          style={{
+            background:
+              'linear-gradient(150deg, var(--sage-soft) 0%, var(--surface) 58%, var(--sky-soft) 100%)',
+          }}
+        >
+          <div className="w-16 h-16 rounded-full bg-[var(--sage-soft)] text-[var(--sage)] flex items-center justify-center mx-auto">
+            <CheckCircle2 className="w-8 h-8" strokeWidth={1.85} />
+          </div>
+          <h2 className="text-2xl font-bold">
+            {locale === 'ar' ? 'شكرًا، رسالتك وصلت للدكتور' : 'Thank you, sent to the doctor'}
+          </h2>
+          {guidanceMsg && <p className="text-[16px] text-[var(--ink-2)] leading-relaxed">{guidanceMsg}</p>}
         </div>
-        <h2 className="text-2xl font-bold">
-          {locale === 'ar' ? 'شكرًا، رسالتك وصلت للدكتور' : 'Thank you, sent to the doctor'}
-        </h2>
-        {guidanceMsg && <p className="text-[16px] text-[var(--ink-2)] leading-relaxed">{guidanceMsg}</p>}
         {concernWasRed && (
           <Card className="border-[var(--danger)]/40 space-y-2">
             <p className="text-sm font-medium text-[var(--danger)]">
@@ -407,9 +430,15 @@ export function RelativePortal({
           </div>
         </div>
 
-        <Card className="space-y-4">
+        <Card
+          className="space-y-4"
+          style={{
+            background:
+              'linear-gradient(155deg, var(--sky-soft) 0%, var(--surface) 58%, var(--sage-soft) 100%)',
+          }}
+        >
           <div className="flex items-center gap-2.5 text-sm text-[var(--ink-2)]">
-            <Calendar className="w-4 h-4 text-[var(--primary)]" strokeWidth={1.75} />
+            <Calendar className="w-4 h-4 text-[var(--sky)]" strokeWidth={1.75} />
             <span>
               {selectedLink.permissions.submitReports
                 ? locale === 'ar'
@@ -437,7 +466,7 @@ export function RelativePortal({
 
           <Button
             variant="secondary"
-            className="w-full"
+            className="w-full bg-[var(--warm-soft)]/50 border-[var(--warm)]/35 hover:border-[var(--warm)]"
             onClick={() => setMode('concern')}
           >
             <AlertCircle className="w-4 h-4 text-[var(--warm)]" strokeWidth={1.75} />
@@ -445,7 +474,7 @@ export function RelativePortal({
           </Button>
         </Card>
 
-        <Card className="bg-[var(--bg)] text-sm text-[var(--ink-2)] leading-relaxed">
+        <Card className="bg-[var(--lavender-soft)]/40 border-[var(--lavender)]/20 text-sm text-[var(--ink-2)] leading-relaxed">
           {t(locale, 'S10_explainer')}
         </Card>
 
@@ -467,46 +496,57 @@ export function RelativePortal({
   // S10 Supporting list
   return (
     <div className="max-w-2xl mx-auto space-y-5">
-      <div className="space-y-1">
+      <div
+        className="rounded-[24px] border border-[var(--line)] p-6 space-y-1.5"
+        style={{
+          background: 'linear-gradient(135deg, var(--sky-soft) 0%, var(--surface) 65%, var(--sage-soft) 100%)',
+        }}
+      >
         <h2 className="text-2xl font-bold">{t(locale, 'S09_segmentSupporting')}</h2>
         <p className="text-sm text-[var(--ink-2)]">{t(locale, 'S10_explainer')}</p>
       </div>
 
       {activeLinks.length === 0 ? (
         <Card className="text-center py-10 space-y-3">
-          <div className="w-12 h-12 rounded-full bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center mx-auto">
-            <HeartHandshake className="w-6 h-6" strokeWidth={1.75} />
+          <div className="w-14 h-14 rounded-full bg-[var(--sky-soft)] text-[var(--sky)] flex items-center justify-center mx-auto">
+            <HeartHandshake className="w-7 h-7" strokeWidth={1.75} />
           </div>
           <p className="text-[16px] text-[var(--ink-2)] max-w-sm mx-auto">{t(locale, 'S10_empty')}</p>
         </Card>
       ) : (
         <div className="space-y-3">
-          {activeLinks.map((link) => (
-            <Card
-              key={link.id}
-              onClick={() => {
-                setSelectedLink(link);
-                setMode('detail');
-              }}
-              className="flex items-center justify-between gap-4"
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="w-11 h-11 rounded-full bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center font-bold">
-                  {link.subjectName.slice(0, 1)}
-                </div>
-                <div>
-                  <div className="font-semibold text-[17px]">{link.subjectName}</div>
-                  <div className="text-xs text-[var(--mute)]">
-                    {link.relation} ·{' '}
-                    {link.permissions.submitReports ? t(locale, 'S10_pendingReport') : t(locale, 'S10_noPending')}
+          {activeLinks.map((link, idx) => {
+            const tone = AVATAR_TONES[idx % AVATAR_TONES.length];
+            return (
+              <Card
+                key={link.id}
+                onClick={() => {
+                  setSelectedLink(link);
+                  setMode('detail');
+                }}
+                className="flex items-center justify-between gap-4"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div
+                    className="w-12 h-12 rounded-[16px] flex items-center justify-center font-bold text-lg shrink-0"
+                    style={{ backgroundColor: tone.bg, color: tone.fg }}
+                  >
+                    {link.subjectName.slice(0, 1)}
+                  </div>
+                  <div>
+                    <div className="font-semibold text-[17px]">{link.subjectName}</div>
+                    <div className="text-xs text-[var(--mute)]">
+                      {link.relation} ·{' '}
+                      {link.permissions.submitReports ? t(locale, 'S10_pendingReport') : t(locale, 'S10_noPending')}
+                    </div>
                   </div>
                 </div>
-              </div>
-              <span className="text-sm font-medium text-[var(--primary)]">
-                {locale === 'ar' ? 'فتح' : 'Open'}
-              </span>
-            </Card>
-          ))}
+                <span className="text-sm font-medium text-[var(--primary)]">
+                  {locale === 'ar' ? 'فتح' : 'Open'}
+                </span>
+              </Card>
+            );
+          })}
         </div>
       )}
     </div>

@@ -138,7 +138,11 @@ export function assessRiskRules(params: {
   // Level 1 (Yellow): Low mood for 3 consecutive days OR missed medication
   if (scores.medicationTaken === false) {
     if (level < 1) level = 1;
-    reasons.push('Missed scheduled medication');
+    if (scores.missedMedicationNames && scores.missedMedicationNames.length > 0) {
+      reasons.push(`Missed scheduled medication: ${scores.missedMedicationNames.slice(0, 5).join(', ')}`);
+    } else {
+      reasons.push('Missed scheduled medication');
+    }
   }
 
   const prevTwoMoods = recentCheckins.slice(0, 2).map((c) => c.scores.mood);

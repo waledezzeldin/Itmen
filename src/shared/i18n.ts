@@ -128,9 +128,13 @@ export const STRINGS = {
     // Admin Portal
     A1_title: 'نظرة عامة على الأعمال والتشغيل',
     A2_verifyTab: 'تحقق الأطباء',
+    A2_paymentsTab: 'المدفوعات والباقات',
     A2_alertsTab: 'صحة التنبيهات',
     A2_configTab: 'إعدادات البلاد',
     A2_auditTab: 'سجل الوصول',
+    S31_subscription: 'الاشتراك والباقات',
+    D1_freeTierUnlocked: 'استخدام مجاني للطبيب (أكثر من ١٠ مرضى)',
+    D1_freeTierProgress: 'مرضى مرتبطون نحو الباقة المجانية',
   },
   en: {
     appName: 'Itmen',
@@ -243,9 +247,13 @@ export const STRINGS = {
     D_risk0: 'Stable',
     A1_title: 'Business & Operations Overview',
     A2_verifyTab: 'Doctor Verification',
+    A2_paymentsTab: 'Payments & Plans',
     A2_alertsTab: 'Alert Health',
     A2_configTab: 'Country Config',
     A2_auditTab: 'Audit Log',
+    S31_subscription: 'Subscription & Billing',
+    D1_freeTierUnlocked: 'Free Doctor Access (>10 Patients)',
+    D1_freeTierProgress: 'linked patients toward Free Tier',
   },
 } as const;
 

@@ -3,6 +3,34 @@ export type Locale = 'ar' | 'en';
 export type Dialect = 'egyptian' | 'gulf' | 'msa' | 'english';
 export type RiskLevel = 0 | 1 | 2 | 3;
 export type ProtocolModuleId = 'mood' | 'depression' | 'anxiety' | 'bipolar' | 'risk';
+export type LoginRole = 'client' | 'doctor' | 'admin';
+
+export interface AdminMember {
+  uid: string;
+  displayName: string;
+  email?: string;
+  phone?: string;
+  roleLabel?: string;
+  status: 'pending' | 'active' | 'revoked';
+  inviteId?: string;
+  approvedBy?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AdminInvite {
+  id: string;
+  displayName: string;
+  contactType: 'email' | 'phone';
+  email?: string;
+  phone?: string;
+  roleLabel?: string;
+  status: 'open' | 'claimed' | 'revoked';
+  createdBy: string;
+  claimedByUid?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
 
 export interface UserProfile {
   uid: string;
@@ -114,6 +142,8 @@ export interface DeterministicScores {
   sleepHours?: number; // 0-16
   anxiety?: number; // 0-3
   medicationTaken?: boolean;
+  missedMedicationIds?: string[];
+  missedMedicationNames?: string[];
   phq2?: number;
   gad2?: number;
   asrm?: number;
@@ -232,6 +262,7 @@ export interface PlatformConfig {
   emergencyPolice: string;
   mentalHealthHotline: string;
   consentVersion: number;
+  trialDays?: number; // Admin-configured free trial period in days (0..90, default 14)
   updatedAt?: unknown;
   updatedBy?: string;
 }
@@ -257,3 +288,133 @@ export interface AuditLog {
   reason?: string;
   at?: unknown;
 }
+
+export type CurrencyCode = 'EGP' | 'AED' | 'SAR' | 'USD';
+export type PlanCountryScope = CountryCode | 'ALL';
+export type PaymentMethod = 'bank_transfer' | 'instapay' | 'card' | 'cash' | 'admin_manual';
+export type PaymentStatus = 'pending' | 'paid' | 'rejected' | 'refunded';
+export type PatientSubscriptionStatus = 'pending' | 'active' | 'expired' | 'cancelled';
+
+export interface SubscriptionPlan {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  descriptionAr?: string;
+  descriptionEn?: string;
+  durationMonths: number; // 1 = monthly, or custom multi-month (e.g. 3, 6, 12)
+  amount: number; // Exact Admin-specified price for the plan period
+  currency: CurrencyCode;
+  country: PlanCountryScope;
+  isActive: boolean;
+  updatedBy?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PatientSubscription {
+  subjectUid: string;
+  patientName: string;
+  planId: string;
+  planName: string;
+  durationMonths: number;
+  amountPaid: number;
+  currency: CurrencyCode;
+  status: PatientSubscriptionStatus;
+  startedAt: string;
+  expiresAt: string;
+  updatedBy?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PaymentRecord {
+  id: string;
+  patientUid: string;
+  patientName: string;
+  planId: string;
+  planName: string;
+  durationMonths: number;
+  amount: number;
+  currency: CurrencyCode;
+  method: PaymentMethod;
+  referenceCode?: string;
+  status: PaymentStatus;
+  reviewedBy?: string;
+  note?: string;
+  paidAt?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type MedicationForm = 'tablet' | 'capsule' | 'liquid' | 'drops' | 'injection' | 'other';
+export type DoseUnit = 'mg' | 'ml' | 'mcg' | 'g' | 'tab' | 'drop';
+export type MedicationFrequency =
+  | 'once_daily'
+  | 'twice_daily'
+  | 'three_times_daily'
+  | 'as_needed'
+  | 'weekly';
+export type TimeOfDaySlot = 'morning' | 'afternoon' | 'evening' | 'bedtime';
+export type MedicationStatus = 'active' | 'tapering' | 'stopped';
+export type MedicationMissedReason =
+  | 'forgot'
+  | 'side_effects'
+  | 'ran_out'
+  | 'felt_better'
+  | 'cost'
+  | 'other';
+
+export interface TaperStep {
+  stepOrder: number;
+  doseAmount: number;
+  doseUnit: DoseUnit;
+  doseRatioLabel?: string;
+  startDate: string; // YYYY-MM-DD inclusive
+  endDate: string; // YYYY-MM-DD inclusive
+  note?: string;
+}
+
+export interface Medication {
+  id: string;
+  name: string;
+  form: MedicationForm;
+  doseAmount: number;
+  doseUnit: DoseUnit;
+  doseLabel?: string;
+  frequency: MedicationFrequency;
+  timesOfDay: TimeOfDaySlot[];
+  instructions?: string;
+  status: MedicationStatus;
+  startDate: string; // YYYY-MM-DD
+  taperSteps: TaperStep[];
+  stopDate?: string; // YYYY-MM-DD (complete discontinuation date)
+  stopReason?: string;
+  prescribedByUid: string;
+  prescribedByName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface MedicationLogEntry {
+  medId: string;
+  medName: string;
+  prescribedDoseAmount: number;
+  prescribedDoseUnit: DoseUnit;
+  isTapering: boolean;
+  status: 'taken' | 'missed' | 'skipped';
+  missedReason?: MedicationMissedReason;
+  note?: string;
+  loggedAt: string;
+}
+
+export interface DailyMedicationLog {
+  date: string; // YYYY-MM-DD (doc id)
+  entries: MedicationLogEntry[];
+  takenCount: number;
+  missedCount: number;
+  skippedCount: number;
+  source: 'home' | 'checkin';
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+

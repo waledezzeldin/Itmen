@@ -46,9 +46,9 @@ export function HelpSheet({
         </Button>
 
         {activeRelatives.length > 0 && (
-          <div className="bg-[var(--bg)] border border-[var(--line)] rounded-[16px] p-4 space-y-2.5">
-            <div className="flex items-center gap-2 text-sm font-medium text-[var(--ink-2)]">
-              <Users className="w-4 h-4 text-[var(--primary)]" strokeWidth={1.75} />
+          <div className="bg-[var(--sky-soft)]/55 border border-[var(--sky)]/25 rounded-[18px] p-4 space-y-2.5">
+            <div className="flex items-center gap-2 text-sm font-medium text-[var(--ink)]">
+              <Users className="w-4 h-4 text-[var(--sky)]" strokeWidth={1.75} />
               <span>{t(locale, 'S12_optCircle')}</span>
             </div>
             <div className="space-y-2">
@@ -60,10 +60,10 @@ export function HelpSheet({
                     e.preventDefault();
                     onTriggerDanger();
                   }}
-                  className="flex items-center justify-between px-3.5 py-2.5 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] text-sm font-medium text-[var(--ink)] hover:border-[var(--primary)]"
+                  className="flex items-center justify-between px-3.5 py-2.5 rounded-[14px] bg-[var(--surface)] border border-[var(--line)] text-sm font-medium text-[var(--ink)] hover:border-[var(--sky)]"
                 >
                   <span>{rel.memberName}</span>
-                  <span className="text-[var(--primary)] flex items-center gap-1.5">
+                  <span className="text-[var(--sky)] flex items-center gap-1.5">
                     <Phone className="w-4 h-4" strokeWidth={1.75} />
                     <span>{locale === 'ar' ? 'تواصل' : 'Reach out'}</span>
                   </span>
@@ -75,25 +75,25 @@ export function HelpSheet({
 
         <Button
           variant="secondary"
-          className="w-full justify-start"
+          className="w-full justify-start bg-[var(--lavender-soft)]/45 border-[var(--lavender)]/25 hover:border-[var(--lavender)]"
           onClick={() => {
             onClose();
             onOpenChat();
           }}
         >
-          <MessageCircle className="w-5 h-5 text-[var(--primary)]" strokeWidth={1.75} />
+          <MessageCircle className="w-5 h-5 text-[var(--lavender)]" strokeWidth={1.75} />
           <span>{t(locale, 'S12_optTalk')}</span>
         </Button>
 
         <a
           href={`tel:${cfg.mentalHealthHotline}`}
-          className="w-full inline-flex items-center justify-between gap-2 rounded-[14px] px-5 py-3 min-h-[48px] border border-[var(--line)] text-[var(--ink)] font-medium hover:bg-[var(--primary-soft)]/50 transition-colors"
+          className="w-full inline-flex items-center justify-between gap-2 rounded-[16px] px-5 py-3 min-h-[48px] bg-[var(--sage-soft)]/45 border border-[var(--sage)]/25 text-[var(--ink)] font-medium hover:border-[var(--sage)] transition-colors"
         >
           <span className="flex items-center gap-2.5">
-            <HeartHandshake className="w-5 h-5 text-[var(--primary)]" strokeWidth={1.75} />
+            <HeartHandshake className="w-5 h-5 text-[var(--sage)]" strokeWidth={1.75} />
             <span>{t(locale, 'S12_optHotline')}</span>
           </span>
-          <span className="font-code text-sm text-[var(--primary)]" dir="ltr">
+          <span className="font-code text-sm text-[var(--sage)] font-semibold" dir="ltr">
             {cfg.mentalHealthHotline}
           </span>
         </a>
@@ -154,13 +154,13 @@ export function SafetyScreen({
     return (
       <div className="fixed inset-0 z-50 bg-[var(--bg)] text-[var(--ink)] flex items-center justify-center p-6">
         <div className="max-w-md w-full space-y-6 text-center">
-          <div className="w-14 h-14 rounded-full bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center mx-auto">
-            <HeartHandshake className="w-7 h-7" strokeWidth={1.75} />
+          <div className="w-16 h-16 rounded-full bg-[var(--sage-soft)] text-[var(--sage)] flex items-center justify-center mx-auto">
+            <HeartHandshake className="w-8 h-8" strokeWidth={1.75} />
           </div>
           <h1 className="text-[28px] font-bold">
             {locale === 'ar' ? 'مبسوطين إنك هنا' : 'We are glad you are here'}
           </h1>
-          <p className="text-[17px] text-[var(--ink-2)]">
+          <p className="text-[17px] text-[var(--ink-2)] leading-relaxed">
             {locale === 'ar'
               ? 'هنطمّن عليك تاني بعد شوية. لو حسيت بأي تعب في أي لحظة، أرقام الطوارئ قدامك دايمًا.'
               : 'We will check in with you again shortly. Emergency contacts stay right here whenever you need them.'}
@@ -210,7 +210,7 @@ export function SafetyScreen({
         <div className="space-y-3">
           <a
             href={`tel:${cfg.emergencyAmbulance}`}
-            className="w-full min-h-[64px] rounded-[16px] bg-[var(--danger)] text-white font-bold text-[18px] px-5 flex items-center justify-between hover:opacity-95 transition-opacity"
+            className="w-full min-h-[64px] rounded-[18px] bg-[var(--danger)] text-white font-bold text-[18px] px-5 flex items-center justify-between hover:opacity-95 transition-opacity"
           >
             <span className="flex items-center gap-3">
               <Phone className="w-6 h-6" strokeWidth={2} />
@@ -225,7 +225,7 @@ export function SafetyScreen({
             <a
               key={rel.id}
               href={`tel:${cfg.emergencyAmbulance}`}
-              className="w-full min-h-[54px] rounded-[14px] bg-[var(--primary)] text-white font-semibold text-[16px] px-5 flex items-center justify-between hover:opacity-95"
+              className="w-full min-h-[54px] rounded-[16px] bg-[var(--primary)] text-white font-semibold text-[16px] px-5 flex items-center justify-between hover:opacity-95"
             >
               <span className="flex items-center gap-2.5">
                 <Phone className="w-5 h-5" strokeWidth={1.75} />
@@ -239,7 +239,7 @@ export function SafetyScreen({
 
           <a
             href={`tel:${cfg.mentalHealthHotline}`}
-            className="w-full min-h-[52px] rounded-[14px] bg-[var(--surface)] border border-[var(--line)] text-[var(--ink)] font-medium px-5 flex items-center justify-between hover:border-[var(--primary)]"
+            className="w-full min-h-[52px] rounded-[16px] bg-[var(--surface)] border border-[var(--line)] text-[var(--ink)] font-medium px-5 flex items-center justify-between hover:border-[var(--primary)]"
           >
             <span>{t(locale, 'S20_hotline')}</span>
             <span className="font-code text-[var(--primary)] font-semibold" dir="ltr">
@@ -249,7 +249,7 @@ export function SafetyScreen({
         </div>
 
         {notifiedCount > 0 && (
-          <p className="text-center text-sm text-[var(--ink-2)] bg-[var(--surface)]/80 border border-[var(--line)] rounded-[12px] py-2.5 px-4">
+          <p className="text-center text-sm text-[var(--ink-2)] bg-[var(--surface)]/80 border border-[var(--line)] rounded-[14px] py-2.5 px-4">
             {t(locale, 'S20_notified')}
           </p>
         )}

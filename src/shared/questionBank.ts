@@ -27,11 +27,11 @@ export const MOOD_SCALE_OPTIONS: ScaleOption[] = [
   { value: 5, labelAr: 'كويس جدًا', labelEn: 'Very good' },
 ];
 
-export const VALIDATED_FREQUENCY_OPTIONS: ScaleOption[] = [
-  { value: 0, labelAr: 'أبدًا', labelEn: 'Not at all' },
-  { value: 1, labelAr: 'عدة أيام', labelEn: 'Several days' },
-  { value: 2, labelAr: 'أكثر من نصف الأيام', labelEn: 'More than half the days' },
-  { value: 3, labelAr: 'تقريبًا كل يوم', labelEn: 'Nearly every day' },
+export const DAILY_INTENSITY_OPTIONS: ScaleOption[] = [
+  { value: 0, labelAr: 'أبدًا النهارده', labelEn: 'Not at all today' },
+  { value: 1, labelAr: 'شوية / على خفيف', labelEn: 'A little today' },
+  { value: 2, labelAr: 'أكثر من نص اليوم', labelEn: 'More than half the day' },
+  { value: 3, labelAr: 'طول اليوم تقريبًا', labelEn: 'Nearly all day' },
 ];
 
 export const YES_NO_OPTIONS: ScaleOption[] = [
@@ -79,21 +79,21 @@ export const QUESTION_BANK: Record<string, QuestionDef> = {
     id: 'phq_interest',
     module: 'depression',
     kind: 'choice_list',
-    periodLabelAr: 'خلال الفترة اللي فاتت…',
-    periodLabelEn: 'Over the recent period…',
-    promptAr: 'قلة الاهتمام أو الاستمتاع بممارسة الأشياء',
-    promptEn: 'Little interest or pleasure in doing things',
-    options: VALIDATED_FREQUENCY_OPTIONS,
+    periodLabelAr: 'النهارده…',
+    periodLabelEn: 'Today…',
+    promptAr: 'حسيت بقلة اهتمام أو إنك مش مستمتع بالحاجات اللي بتعملها النهارده؟',
+    promptEn: 'Did you feel little interest or pleasure in doing things today?',
+    options: DAILY_INTENSITY_OPTIONS,
   },
   gad_nervous: {
     id: 'gad_nervous',
     module: 'anxiety',
     kind: 'choice_list',
-    periodLabelAr: 'خلال الفترة اللي فاتت…',
-    periodLabelEn: 'Over the recent period…',
-    promptAr: 'الشعور بالعصبية أو القلق أو التوتر الشديد',
-    promptEn: 'Feeling nervous, anxious, or on edge',
-    options: VALIDATED_FREQUENCY_OPTIONS,
+    periodLabelAr: 'النهارده…',
+    periodLabelEn: 'Today…',
+    promptAr: 'حسيت بعصبية أو قلق أو توتر زيادة النهارده؟',
+    promptEn: 'Did you feel nervous, anxious, or on edge today?',
+    options: DAILY_INTENSITY_OPTIONS,
   },
   asrm_elevated: {
     id: 'asrm_elevated',

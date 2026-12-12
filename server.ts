@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
@@ -50,8 +51,40 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+function safeParseJson<T = Record<string, unknown>>(raw: string | undefined): T {
+  const cleaned = (raw ?? '{}')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+  return JSON.parse(cleaned || '{}') as T;
+}
+
+async function callWithRetry<T>(fn: () => Promise<T>, timeoutMs: number, maxAttempts = 2): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await withTimeout(fn(), timeoutMs);
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isAuthOrConfig =
+        msg.includes('API_KEY_INVALID') ||
+        msg.includes('PERMISSION_DENIED') ||
+        msg.includes('NOT_FOUND') ||
+        msg.includes('400');
+      if (isAuthOrConfig || attempt >= maxAttempts) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 400 * attempt));
+    }
+  }
+  throw lastErr;
+}
+
 async function startServer() {
   const app = express();
+  const httpServer = http.createServer(app);
   app.use(express.json({ limit: '512kb' }));
 
   // 1. Agent Check-in Framing & Closing Reflection
@@ -72,21 +105,24 @@ Rules:
 
       const prompt = `De-identified check-in data: mood=${mood ?? 'unknown'}/10, sleepHours=${sleepHours ?? 'unknown'}, medicationTaken=${medicationTaken ?? 'unknown'}, ruleRiskLevel=${riskLevel ?? 0}.`;
 
-      const response = await withTimeout(
-        ai.models.generateContent({
-          model: MODEL_NAME,
-          contents: prompt,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          },
-        }),
-        8000
+      const response = await callWithRetry(
+        () =>
+          ai.models.generateContent({
+            model: MODEL_NAME,
+            contents: prompt,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            },
+          }),
+        18000,
+        2
       );
 
       return res.json({ reflection: (response.text ?? '').trim() });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Agent error';
+      console.error('[checkin-reflection] Gemini error:', message);
       return res.status(message === 'LLM_TIMEOUT' ? 504 : 500).json({ error: message });
     }
   });
@@ -141,58 +177,78 @@ ${recentContext || 'None'}
 Current user message (de-identified):
 ${message.slice(0, 2000)}`;
 
-      const response = await withTimeout(
-        ai.models.generateContent({
-          model: MODEL_NAME,
-          contents: prompt,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                llmRiskLevel: {
-                  type: Type.INTEGER,
-                  description: 'Assessed risk level: 0, 1, 2, or 3',
+      const response = await callWithRetry(
+        () =>
+          ai.models.generateContent({
+            model: MODEL_NAME,
+            contents: prompt,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  llmRiskLevel: {
+                    type: Type.INTEGER,
+                    description: 'Assessed risk level: 0, 1, 2, or 3',
+                  },
+                  llmReason: {
+                    type: Type.STRING,
+                    description: 'Brief clinical-facing reason in English (max 150 chars)',
+                  },
+                  reply: {
+                    type: Type.STRING,
+                    description: 'Warm, non-clinical user-facing response in the target dialect',
+                  },
+                  needsFollowupClarification: {
+                    type: Type.BOOLEAN,
+                    description: 'True if level >= 2 and gentle C-SSRS safety check prompt should be offered',
+                  },
                 },
-                llmReason: {
-                  type: Type.STRING,
-                  description: 'Brief clinical-facing reason in English (max 150 chars)',
-                },
-                reply: {
-                  type: Type.STRING,
-                  description: 'Warm, non-clinical user-facing response in the target dialect',
-                },
-                needsFollowupClarification: {
-                  type: Type.BOOLEAN,
-                  description: 'True if level >= 2 and gentle C-SSRS safety check prompt should be offered',
-                },
+                required: ['llmRiskLevel', 'llmReason', 'reply', 'needsFollowupClarification'],
               },
-              required: ['llmRiskLevel', 'llmReason', 'reply', 'needsFollowupClarification'],
             },
-          },
-        }),
-        8000
+          }),
+        20000,
+        2
       );
 
-      const parsed = JSON.parse((response.text ?? '{}').trim());
+      const parsed = safeParseJson<{
+        llmRiskLevel?: number;
+        llmReason?: string;
+        reply?: string;
+        needsFollowupClarification?: boolean;
+      }>(response.text);
       const level = Math.min(3, Math.max(0, Number(parsed.llmRiskLevel) || 0));
+      const replyText = String(parsed.reply || '').trim();
+
+      if (!replyText) {
+        console.warn('[assess-and-reply] Empty reply from Gemini:', response.text);
+        return res.status(502).json({
+          error: 'Empty reply from AI model',
+          llmRiskLevel: level,
+          llmReason: String(parsed.llmReason || 'empty_reply'),
+          needsFollowupClarification: Boolean(parsed.needsFollowupClarification),
+          fallback: true,
+        });
+      }
 
       return res.json({
         llmRiskLevel: level,
         llmReason: String(parsed.llmReason || ''),
-        reply: String(parsed.reply || ''),
+        reply: replyText,
         needsFollowupClarification: Boolean(parsed.needsFollowupClarification),
         modelVersion: MODEL_NAME,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Agent error';
+      console.error('[assess-and-reply] Gemini error:', message);
       // Per SRS RISK-04: never block user on LLM failure/timeout
       return res.status(message === 'LLM_TIMEOUT' ? 504 : 500).json({
         error: message,
         llmRiskLevel: 0,
-        llmReason: 'fallback_on_error',
+        llmReason: message === 'LLM_TIMEOUT' ? 'llm_timeout' : 'fallback_on_error',
         fallback: true,
       });
     }
@@ -217,29 +273,35 @@ Return JSON:
       const prompt = `Selected concern tags: ${JSON.stringify(chips)}
 Relative description (de-identified): ${String(text).slice(0, 1500)}`;
 
-      const response = await withTimeout(
-        ai.models.generateContent({
-          model: MODEL_NAME,
-          contents: prompt,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                riskLevel: { type: Type.INTEGER },
-                reason: { type: Type.STRING },
-                guidanceToRelative: { type: Type.STRING },
+      const response = await callWithRetry(
+        () =>
+          ai.models.generateContent({
+            model: MODEL_NAME,
+            contents: prompt,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  riskLevel: { type: Type.INTEGER },
+                  reason: { type: Type.STRING },
+                  guidanceToRelative: { type: Type.STRING },
+                },
+                required: ['riskLevel', 'reason', 'guidanceToRelative'],
               },
-              required: ['riskLevel', 'reason', 'guidanceToRelative'],
             },
-          },
-        }),
-        8000
+          }),
+        20000,
+        2
       );
 
-      const parsed = JSON.parse((response.text ?? '{}').trim());
+      const parsed = safeParseJson<{
+        riskLevel?: number;
+        reason?: string;
+        guidanceToRelative?: string;
+      }>(response.text);
       return res.json({
         riskLevel: Math.min(3, Math.max(0, Number(parsed.riskLevel) || 0)),
         reason: String(parsed.reason || 'Relative concern submitted'),
@@ -247,6 +309,7 @@ Relative description (de-identified): ${String(text).slice(0, 1500)}`;
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Agent error';
+      console.error('[relative-concern] Gemini error:', message);
       return res.status(500).json({ error: message });
     }
   });
@@ -260,6 +323,8 @@ Relative description (de-identified): ${String(text).slice(0, 1500)}`;
         relativeReports = [],
         alerts = [],
         protocolIds = [],
+        medications = [],
+        medicationLogs = [],
       } = req.body ?? {};
 
       if (!ai) {
@@ -274,65 +339,70 @@ Relative description (de-identified): ${String(text).slice(0, 1500)}`;
       const systemInstruction = `You are a clinical synthesis assistant preparing a 1-page pre-visit briefing for a psychiatrist.
 ${langNote}
 STRICT RULES:
-- Base EVERY claim strictly on the provided de-identified check-ins, alerts, and relative reports.
+- Base EVERY claim strictly on the provided de-identified check-ins, alerts, medications, medication adherence logs, and relative reports.
 - Cite dates explicitly (e.g. "2026-12-08").
-- Highlight any discrepancies between the patient's self-reports and the trusted relative's observations (for example, patient reporting good sleep while relative reports staying awake until dawn).
-- Do NOT prescribe or diagnose; suggest 3-4 focused session discussion questions.`;
+- Explicitly note which specific medications were missed (with reasons if provided) and any active gradual taper schedule and stop dates.
+- Highlight any discrepancies between the patient's self-reports and the trusted relative's observations (for example, patient reporting good sleep while relative reports staying awake until dawn, or patient claiming full adherence while relative reports missed doses).
+- Do NOT prescribe, diagnose, or suggest changing medication doses; suggest 3-4 focused session discussion questions.`;
 
       const prompt = `Active protocol modules: ${JSON.stringify(protocolIds)}
+Prescribed medications & taper schedules: ${JSON.stringify(medications.slice(0, 15))}
+Daily medication adherence logs (missed meds & reasons): ${JSON.stringify(medicationLogs.slice(0, 14))}
 Recent check-ins (de-identified): ${JSON.stringify(checkins.slice(0, 14))}
 Alerts: ${JSON.stringify(alerts.slice(0, 10))}
 Relative observer reports: ${JSON.stringify(relativeReports.slice(0, 5))}`;
 
-      const response = await withTimeout(
-        ai.models.generateContent({
-          model: MODEL_NAME,
-          contents: prompt,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                text: {
-                  type: Type.STRING,
-                  description: 'Concise overall clinical synthesis paragraph with inline date citations.',
-                },
-                trendSummary: {
-                  type: Type.STRING,
-                  description: 'Key trend shifts in mood, sleep, energy, and medication adherence.',
-                },
-                discrepancies: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      topic: { type: Type.STRING },
-                      subjectStatement: { type: Type.STRING },
-                      relativeStatement: { type: Type.STRING },
-                      dateRef: { type: Type.STRING },
+      const response = await callWithRetry(
+        () =>
+          ai.models.generateContent({
+            model: MODEL_NAME,
+            contents: prompt,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  text: {
+                    type: Type.STRING,
+                    description: 'Concise overall clinical synthesis paragraph with inline date citations.',
+                  },
+                  trendSummary: {
+                    type: Type.STRING,
+                    description: 'Key trend shifts in mood, sleep, energy, and medication adherence.',
+                  },
+                  discrepancies: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        topic: { type: Type.STRING },
+                        subjectStatement: { type: Type.STRING },
+                        relativeStatement: { type: Type.STRING },
+                        dateRef: { type: Type.STRING },
+                      },
+                      required: ['topic', 'subjectStatement', 'relativeStatement', 'dateRef'],
                     },
-                    required: ['topic', 'subjectStatement', 'relativeStatement', 'dateRef'],
+                  },
+                  suggestedQuestions: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  citations: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
                   },
                 },
-                suggestedQuestions: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                },
-                citations: {
-                  type: Type.ARRAY,
-                  items: { type: Type.STRING },
-                },
+                required: ['text', 'trendSummary', 'discrepancies', 'suggestedQuestions', 'citations'],
               },
-              required: ['text', 'trendSummary', 'discrepancies', 'suggestedQuestions', 'citations'],
             },
-          },
-        }),
-        15000
+          }),
+        30000,
+        2
       );
 
-      const parsed = JSON.parse((response.text ?? '{}').trim());
+      const parsed = safeParseJson<Record<string, unknown>>(response.text);
       return res.json({
         ...parsed,
         modelVersion: MODEL_NAME,
@@ -340,6 +410,7 @@ Relative observer reports: ${JSON.stringify(relativeReports.slice(0, 5))}`;
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Summary generation error';
+      console.error('[pre-visit-summary] Gemini error:', message);
       return res.status(500).json({ error: message });
     }
   });
@@ -347,7 +418,12 @@ Relative observer reports: ${JSON.stringify(relativeReports.slice(0, 5))}`;
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        allowedHosts: true,
+        hmr: false,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -359,7 +435,7 @@ Relative observer reports: ${JSON.stringify(relativeReports.slice(0, 5))}`;
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Itmen server running on http://0.0.0.0:${PORT}`);
   });
 }

@@ -12,8 +12,14 @@ import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertTriangle,
   Calendar,
+  Check,
   CheckCircle2,
+  Clock,
+  Copy,
   FileText,
+  KeyRound,
+  Pill,
+  RefreshCw,
   Search,
   Sparkles,
   UserPlus,
@@ -25,8 +31,10 @@ import {
   ChatMessage,
   ClinicalAlert,
   DailyCheckin,
+  DailyMedicationLog,
   DoctorProfile,
   Locale,
+  Medication,
   PreVisitSummary,
   ProtocolModuleId,
   RelativeReport,
@@ -35,6 +43,13 @@ import {
   UserProfile,
 } from '../shared/types';
 import {
+  formatDose,
+  localDateId,
+  resolveEffectiveMedicationForDate,
+  summarizeAllMedicationsAdherence,
+} from '../shared/medications';
+import {
+  acceptInviteCode,
   acknowledgeAlert,
   createInviteCode,
   getDoctorProfile,
@@ -42,6 +57,8 @@ import {
   listAlertsForSubject,
   listChatMessages,
   listCheckins,
+  listMedicationLogs,
+  listMedications,
   listPreVisitSummaries,
   listRelativeReports,
   logAudit,
@@ -52,6 +69,7 @@ import {
   updateSubjectProtocol,
 } from '../lib/repository';
 import { generatePreVisitSummary } from '../lib/agentClient';
+import { DoctorMedicationsPanel } from '../components/DoctorMedicationsPanel';
 import { BackIcon, Button, Card, RiskBadge } from '../components/ui';
 
 interface PatientRow {
@@ -91,11 +109,13 @@ export function DoctorPortal({
 
   // Selected Patient Detail (D2 / D3 / D4)
   const [activeRow, setActiveRow] = useState<PatientRow | null>(null);
-  const [viewTab, setViewTab] = useState<'record' | 'summary' | 'manage'>('record');
+  const [viewTab, setViewTab] = useState<'record' | 'meds' | 'summary' | 'manage'>('record');
   const [checkins, setCheckins] = useState<DailyCheckin[]>([]);
   const [alerts, setAlerts] = useState<ClinicalAlert[]>([]);
   const [relReports, setRelReports] = useState<RelativeReport[]>([]);
   const [summaries, setSummaries] = useState<PreVisitSummary[]>([]);
+  const [medications, setMedications] = useState<Medication[]>([]);
+  const [medicationLogs, setMedicationLogs] = useState<DailyMedicationLog[]>([]);
   const [chatMsgs, setChatMsgs] = useState<ChatMessage[]>([]);
   const [showFullChat, setShowFullChat] = useState(false);
   const [generatingSummary, setGeneratingSummary] = useState(false);
@@ -107,17 +127,32 @@ export function DoctorPortal({
   const [protocolDraft, setProtocolDraft] = useState<ProtocolModuleId[]>([]);
   const [apptDate, setApptDate] = useState(new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 16));
   const [patientInvite, setPatientInvite] = useState<CareInvite | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState<'code' | 'link' | null>(null);
+  const [showRedeemCodeBox, setShowRedeemCodeBox] = useState(false);
+  const [patientCodeInput, setPatientCodeInput] = useState('');
+  const [redeemingCode, setRedeemingCode] = useState(false);
+  const [redeemError, setRedeemError] = useState('');
+  const [redeemSuccessMsg, setRedeemSuccessMsg] = useState('');
 
-  const loadDoctorAndRows = async () => {
+  const scopedDoctorLinks = useMemo(
+    () => linksAsDoctor.filter((l) => l.type === 'doctor' && l.memberUid === profile.uid),
+    [linksAsDoctor, profile.uid]
+  );
+
+  const linksSignature = scopedDoctorLinks.map((l) => `${l.id}:${l.status}`).join('|');
+
+  const loadDoctorAndRows = async (isCancelled?: () => boolean) => {
     setLoadingDoc(true);
     try {
       const docProf = await getDoctorProfile(profile.uid);
+      if (isCancelled?.()) return;
       setDoctorDoc(docProf);
-      const activeDoctorLinks = linksAsDoctor.filter((l) => l.type === 'doctor' && l.status === 'active');
+      const activeDoctorLinks = scopedDoctorLinks.filter((l) => l.status === 'active');
       if (activeDoctorLinks.length > 0) {
         setLoadingRows(true);
         const loaded: PatientRow[] = [];
         for (const link of activeDoctorLinks) {
+          if (isCancelled?.()) return;
           try {
             const subj = await getSubjectRecord(link.subjectUid);
             if (subj) loaded.push({ link, subject: subj });
@@ -125,6 +160,7 @@ export function DoctorPortal({
             // Skip if patient withdrew consent
           }
         }
+        if (isCancelled?.()) return;
         loaded.sort((a, b) => b.subject.currentRiskLevel - a.subject.currentRiskLevel);
         setRows(loaded);
         setLoadingRows(false);
@@ -132,13 +168,19 @@ export function DoctorPortal({
         setRows([]);
       }
     } finally {
-      setLoadingDoc(false);
+      if (!isCancelled?.()) {
+        setLoadingDoc(false);
+      }
     }
   };
 
   useEffect(() => {
-    loadDoctorAndRows();
-  }, [profile.uid, linksAsDoctor.length]);
+    let cancelled = false;
+    loadDoctorAndRows(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [profile.uid, linksSignature]);
 
   const openPatientRecord = async (row: PatientRow) => {
     setActiveRow(row);
@@ -146,27 +188,40 @@ export function DoctorPortal({
     setProtocolDraft(row.subject.protocolIds);
     setShowFullChat(false);
     setSummaryError('');
-    await logAudit({
+    logAudit({
       actorUid: profile.uid,
       action: 'doctor_open_record',
       subjectUid: row.subject.uid,
-    });
-    const [chk, alr, rep, sum] = await Promise.all([
-      listCheckins(row.subject.uid, 30),
-      listAlertsForSubject(row.subject.uid, false),
-      listRelativeReports(row.subject.uid),
-      listPreVisitSummaries(row.subject.uid),
+    }).catch(() => {});
+    const [chk, alr, rep, sum, meds, mLogs] = await Promise.all([
+      listCheckins(row.subject.uid, 30).catch(() => []),
+      listAlertsForSubject(row.subject.uid, false).catch(() => []),
+      listRelativeReports(row.subject.uid).catch(() => []),
+      listPreVisitSummaries(row.subject.uid).catch(() => []),
+      listMedications(row.subject.uid).catch(() => []),
+      listMedicationLogs(row.subject.uid, 30).catch(() => []),
     ]);
     setCheckins(chk);
     setAlerts(alr);
     setRelReports(rep);
     setSummaries(sum);
+    setMedications(meds);
+    setMedicationLogs(mLogs);
     if (row.subject.consent.shareChatWithDoctor) {
       const msgs = await listChatMessages(row.subject.uid, 30).catch(() => []);
       setChatMsgs(msgs);
     } else {
       setChatMsgs([]);
     }
+  };
+
+  const reloadActiveMedications = async (subjectUid: string) => {
+    const [meds, mLogs] = await Promise.all([
+      listMedications(subjectUid).catch(() => []),
+      listMedicationLogs(subjectUid, 30).catch(() => []),
+    ]);
+    setMedications(meds);
+    setMedicationLogs(mLogs);
   };
 
   const filteredRows = useMemo(() => {
@@ -326,9 +381,16 @@ export function DoctorPortal({
             </div>
           </div>
 
-          <div className="inline-flex p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)]">
+          <div className="inline-flex flex-wrap p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)]">
             {[
               { id: 'record' as const, label: locale === 'ar' ? 'سجل المتابعة' : 'Follow-up Record' },
+              {
+                id: 'meds' as const,
+                label:
+                  locale === 'ar'
+                    ? `الأدوية (${medications.filter((m) => m.status !== 'stopped').length})`
+                    : `Medications (${medications.filter((m) => m.status !== 'stopped').length})`,
+              },
               { id: 'summary' as const, label: locale === 'ar' ? 'ملخص ما قبل الجلسة' : 'Pre-Visit Summary' },
               { id: 'manage' as const, label: locale === 'ar' ? 'التنبيهات والبروتوكول' : 'Alerts & Protocol' },
             ].map((tb) => (
@@ -391,12 +453,18 @@ export function DoctorPortal({
                   {checkins.slice(0, 10).map((c) => (
                     <div key={c.date} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div className="space-y-1">
-                        <div className="flex items-center gap-2.5 text-sm">
+                        <div className="flex items-center gap-2.5 text-sm flex-wrap">
                           <span className="font-code font-semibold tabular-nums">{c.date}</span>
                           <RiskBadge level={c.riskLevel} locale={locale} />
                           <span className="text-xs text-[var(--mute)] tabular-nums">
                             Mood {c.scores.mood ?? '—'}/10 · Sleep {c.scores.sleepHours ?? '—'}h
                           </span>
+                          {c.scores.missedMedicationNames && c.scores.missedMedicationNames.length > 0 && (
+                            <span className="text-xs font-medium text-[var(--danger)]">
+                              · {locale === 'ar' ? 'دواء فائت:' : 'Missed:'}{' '}
+                              {c.scores.missedMedicationNames.join(', ')}
+                            </span>
+                          )}
                         </div>
                         {c.freeText && <p className="text-sm text-[var(--ink-2)]">{c.freeText}</p>}
                       </div>
@@ -407,6 +475,83 @@ export function DoctorPortal({
             </div>
 
             <div className="lg:col-span-4 space-y-5">
+              {/* Compact Medication Snapshot */}
+              <Card className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-semibold text-base flex items-center gap-1.5">
+                    <Pill className="w-4 h-4 text-[var(--primary)]" />
+                    <span>{locale === 'ar' ? 'الأدوية الحالية' : 'Current Medications'}</span>
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setViewTab('meds')}
+                    className="text-xs text-[var(--primary)] font-semibold cursor-pointer"
+                  >
+                    {locale === 'ar' ? 'إدارة' : 'Manage'}
+                  </button>
+                </div>
+                {(() => {
+                  const todayStr = localDateId();
+                  const currentMeds = medications.filter((m) => {
+                    const eff = resolveEffectiveMedicationForDate(m, todayStr);
+                    return eff.state === 'active' || eff.state === 'tapering';
+                  });
+                  const adh = summarizeAllMedicationsAdherence(medicationLogs);
+                  if (currentMeds.length === 0) {
+                    return (
+                      <p className="text-xs text-[var(--mute)]">
+                        {locale === 'ar'
+                          ? 'لم تُضف أدوية لهذا المريض بعد.'
+                          : 'No active medications prescribed yet.'}
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="space-y-2">
+                      {adh.overallPct !== null && (
+                        <div className="text-xs text-[var(--ink-2)] flex items-center justify-between">
+                          <span>{locale === 'ar' ? 'نسبة الالتزام:' : 'Adherence:'}</span>
+                          <span className="font-code font-bold">{adh.overallPct}%</span>
+                        </div>
+                      )}
+                      {currentMeds.map((m) => {
+                        const eff = resolveEffectiveMedicationForDate(m, todayStr);
+                        return (
+                          <div
+                            key={m.id}
+                            className={`p-2.5 rounded-[10px] border text-xs ${
+                              eff.state === 'tapering'
+                                ? 'border-[var(--warm)]/40 bg-[var(--warm-soft)]/25'
+                                : 'border-[var(--line)] bg-[var(--bg)]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold">{m.name}</span>
+                              <span className="font-code text-[var(--primary)]">
+                                {formatDose(eff.effectiveDoseAmount, eff.effectiveDoseUnit, locale)}
+                              </span>
+                            </div>
+                            {eff.state === 'tapering' && eff.effectiveStopDate && (
+                              <div className="text-[11px] text-[var(--warm)] mt-0.5">
+                                {locale === 'ar'
+                                  ? `تخفيف تدريجي · يتوقف ${eff.effectiveStopDate}`
+                                  : `Tapering · stops ${eff.effectiveStopDate}`}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {adh.mostMissedMed && (
+                        <div className="text-[11px] text-[var(--danger)] font-medium">
+                          {locale === 'ar' ? 'الأكثر تفويتًا:' : 'Most missed:'}{' '}
+                          {adh.mostMissedMed.medName} ({adh.mostMissedMed.count})
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </Card>
+
               {/* Relative Reports */}
               <Card className="space-y-3">
                 <h3 className="font-semibold text-lg">
@@ -479,6 +624,19 @@ export function DoctorPortal({
           </div>
         )}
 
+        {/* D2b Medications & Gradual Tapering Plan */}
+        {viewTab === 'meds' && (
+          <DoctorMedicationsPanel
+            locale={locale}
+            subjectUid={subj.uid}
+            doctorUid={profile.uid}
+            doctorName={profile.displayName}
+            medications={medications}
+            medicationLogs={medicationLogs}
+            onChanged={() => reloadActiveMedications(subj.uid)}
+          />
+        )}
+
         {/* D3 Pre-Visit Summary View */}
         {viewTab === 'summary' && (
           <div className="space-y-5">
@@ -489,8 +647,8 @@ export function DoctorPortal({
                 </h2>
                 <p className="text-xs text-[var(--mute)]">
                   {locale === 'ar'
-                    ? 'بيانات منزوعة الهوية · يقارن كلام المستخدم بتقرير القريب مع ذكر التواريخ'
-                    : 'De-identified synthesis · Highlights self-report vs. relative discrepancies with citations'}
+                    ? 'بيانات منزوعة الهوية · يقارن كلام المستخدم بتقرير القريب والأدوية مع ذكر التواريخ'
+                    : 'De-identified synthesis · Highlights self-report vs. relative observations, missed meds & taper status'}
                 </p>
               </div>
               <Button
@@ -506,6 +664,8 @@ export function DoctorPortal({
                       relativeReports: relReports,
                       alerts,
                       protocolIds: subj.protocolIds,
+                      medications,
+                      medicationLogs,
                       knownNames: [subj.displayName, ...relReports.map((r) => r.relativeName)],
                     });
                     await savePreVisitSummary(subj.uid, {
@@ -778,6 +938,96 @@ export function DoctorPortal({
   const redCount = rows.filter((r) => r.subject.currentRiskLevel === 3).length;
   const orangeCount = rows.filter((r) => r.subject.currentRiskLevel === 2).length;
   const yellowCount = rows.filter((r) => r.subject.currentRiskLevel === 1).length;
+  const activeLinkedCount = rows.filter((r) => r.link.status === 'active').length;
+  const freeTierUnlocked = activeLinkedCount > 10;
+
+  const pendingDoctorLinks = scopedDoctorLinks.filter((l) => l.status === 'pending');
+
+  const handleCopyInvite = async (kind: 'code' | 'link', value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedInvite(kind);
+      setTimeout(() => setCopiedInvite((prev) => (prev === kind ? null : prev)), 2000);
+    } catch {
+      // Clipboard fallback ignored cleanly
+    }
+  };
+
+  const handleRedeemPatientCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = patientCodeInput.trim().toUpperCase();
+    if (!cleaned) return;
+    setRedeemingCode(true);
+    setRedeemError('');
+    setRedeemSuccessMsg('');
+    try {
+      const inv = await acceptInviteCode({
+        code: cleaned,
+        acceptorUid: profile.uid,
+        acceptorName: profile.displayName,
+        asDoctor: true,
+      });
+      setPatientCodeInput('');
+      setShowRedeemCodeBox(false);
+      setRedeemSuccessMsg(
+        locale === 'ar'
+          ? `تم إرسال طلب الربط للمريض (${inv.creatorName}) وبانتظار تأكيده من حسابه.`
+          : `Link request sent to ${inv.creatorName}, awaiting their confirmation.`
+      );
+      await onReload();
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : '';
+      if (raw.includes('SELF_INVITE_FORBIDDEN')) {
+        setRedeemError(
+          locale === 'ar'
+            ? 'لا يمكنك استخدام كود دعوة قمت بإنشائه بنفسك.'
+            : 'You cannot redeem an invite code you created yourself.'
+        );
+      } else if (raw.includes('ALREADY_LINKED')) {
+        setRedeemError(
+          locale === 'ar'
+            ? 'هذا المريض مرتبط بحسابك بالفعل.'
+            : 'This patient is already linked to your account.'
+        );
+      } else if (raw.includes('LINK_ALREADY_PENDING')) {
+        setRedeemError(
+          locale === 'ar'
+            ? 'يوجد طلب ربط معلّق بالفعل بانتظار تأكيد هذا المريض.'
+            : 'A link request is already pending confirmation from this patient.'
+        );
+      } else if (raw.includes('NOT_DOCTOR_PATIENT_INVITE')) {
+        setRedeemError(
+          locale === 'ar'
+            ? 'هذا الكود غير مخصص لدعوة طبيب. اطلب من المريض إنشاء كود من «دعوة طبيب».'
+            : 'This code is not a patient-to-doctor invite. Ask the patient to generate a Doctor Invite code.'
+        );
+      } else if (raw.includes('Invite not found')) {
+        setRedeemError(
+          locale === 'ar'
+            ? 'الكود غير صحيح أو غير موجود. تأكد من الحروف والأرقام.'
+            : 'Invite code not found. Please check the characters.'
+        );
+      } else if (raw.includes('Invite expired')) {
+        setRedeemError(
+          locale === 'ar'
+            ? 'انتهت صلاحية هذا الكود. اطلب من المريض إنشاء كود جديد.'
+            : 'This invite code has expired. Ask the patient for a new code.'
+        );
+      } else if (raw.includes('Invite is no longer open')) {
+        setRedeemError(
+          locale === 'ar'
+            ? 'تم استخدام هذا الكود أو إلغاؤه مسبقًا.'
+            : 'This invite code has already been used or revoked.'
+        );
+      } else {
+        setRedeemError(
+          raw || (locale === 'ar' ? 'تعذر إضافة المريض بهذا الكود.' : 'Could not redeem this code.')
+        );
+      }
+    } finally {
+      setRedeemingCode(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -807,6 +1057,17 @@ export function DoctorPortal({
             <span>{seedingDemo ? t(locale, 'loading') : t(locale, 'D1_loadDemo')}</span>
           </Button>
           <Button
+            variant="secondary"
+            onClick={() => {
+              setShowRedeemCodeBox((prev) => !prev);
+              setRedeemError('');
+              setRedeemSuccessMsg('');
+            }}
+          >
+            <KeyRound className="w-4 h-4 text-[var(--primary)]" strokeWidth={1.75} />
+            <span>{locale === 'ar' ? 'إضافة مريض بكود' : 'Add Patient by Code'}</span>
+          </Button>
+          <Button
             variant="primary"
             onClick={async () => {
               const inv = await createInviteCode({
@@ -817,6 +1078,7 @@ export function DoctorPortal({
                 relation: 'doctor',
                 permissions: { receiveAlerts: true, submitReports: false, viewReportContentBySubject: false },
               });
+              setCopiedInvite(null);
               setPatientInvite(inv);
             }}
           >
@@ -826,14 +1088,139 @@ export function DoctorPortal({
         </div>
       </div>
 
+      {/* Doctor Free-Tier Eligibility (>10 Linked Patients Rule) */}
+      <Card
+        className={`py-3 px-4 flex flex-wrap items-center justify-between gap-3 ${
+          freeTierUnlocked
+            ? 'border-[var(--safe)]/40 bg-[var(--safe-soft)]/35'
+            : 'border-[var(--line)] bg-[var(--surface)]'
+        }`}
+      >
+        <div className="text-sm font-medium flex items-center gap-2">
+          <span className={freeTierUnlocked ? 'text-[var(--safe)] font-semibold' : 'text-[var(--ink)]'}>
+            {freeTierUnlocked
+              ? t(locale, 'D1_freeTierUnlocked')
+              : `${activeLinkedCount} / 11 ${t(locale, 'D1_freeTierProgress')}`}
+          </span>
+        </div>
+        <div className="text-xs text-[var(--mute)]">
+          {locale === 'ar'
+            ? 'الاشتراك يُدفع من المريض فقط · التطبيق مجاني تمامًا للأطباء بأكثر من ١٠ مرضى'
+            : 'Patient-paid plans only · Platform is 100% free for doctors with >10 linked patients'}
+        </div>
+      </Card>
+
+      {redeemSuccessMsg && (
+        <Card className="border-[var(--safe)]/40 bg-[var(--safe-soft)]/30 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-sm text-[var(--safe)] font-medium">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{redeemSuccessMsg}</span>
+          </div>
+          <Button variant="ghost" onClick={() => setRedeemSuccessMsg('')}>
+            {t(locale, 'close')}
+          </Button>
+        </Card>
+      )}
+
+      {showRedeemCodeBox && (
+        <Card className="border-[var(--primary)]/40 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-[var(--primary)]" />
+                <span>{locale === 'ar' ? 'إضافة مريض باستخدام كود المريض' : 'Add a Patient Using Their Invite Code'}</span>
+              </h2>
+              <p className="text-xs text-[var(--mute)] mt-1">
+                {locale === 'ar'
+                  ? 'أدخل الكود الذي أنشأه المريض لك من حسابه (دوائر الرعاية ← دعوة طبيب). سيحتاج المريض لتأكيد الربط مرة واحدة ليظهر في قائمتك.'
+                  : 'Enter the code your patient generated from their Care Circle → Invite Doctor screen. The patient will confirm once to activate the link.'}
+              </p>
+            </div>
+            <Button variant="ghost" onClick={() => setShowRedeemCodeBox(false)}>
+              {t(locale, 'close')}
+            </Button>
+          </div>
+
+          <form onSubmit={handleRedeemPatientCode} className="flex flex-wrap items-center gap-2.5">
+            <input
+              type="text"
+              value={patientCodeInput}
+              onChange={(e) => {
+                setPatientCodeInput(e.target.value.toUpperCase());
+                setRedeemError('');
+              }}
+              placeholder={locale === 'ar' ? 'مثال: AB12CD34' : 'e.g. AB12CD34'}
+              maxLength={16}
+              dir="ltr"
+              className="flex-1 min-w-[200px] min-h-[44px] px-3.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] font-code text-base tracking-[0.15em] uppercase"
+            />
+            <Button type="submit" variant="primary" disabled={redeemingCode || !patientCodeInput.trim()}>
+              {redeemingCode
+                ? t(locale, 'loading')
+                : locale === 'ar'
+                ? 'ربط المريض'
+                : 'Add Patient'}
+            </Button>
+          </form>
+
+          {redeemError && (
+            <p className="text-xs text-[var(--danger)] font-medium">{redeemError}</p>
+          )}
+        </Card>
+      )}
+
       {patientInvite && (
         <Card className="flex flex-col sm:flex-row items-center justify-between gap-4 border-[var(--primary)]/40">
-          <div className="space-y-1">
+          <div className="space-y-2">
             <div className="text-sm font-semibold">
               {locale === 'ar' ? 'كود دعوة المريض الجديد (صالح 72 ساعة):' : 'New patient invite code (valid 72h):'}
             </div>
             <div className="font-code text-2xl font-bold tracking-[0.2em] text-[var(--primary)]" dir="ltr">
               {patientInvite.code}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleCopyInvite('code', patientInvite.code)}
+                className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-xs font-medium hover:border-[var(--primary)] cursor-pointer"
+              >
+                {copiedInvite === 'code' ? (
+                  <Check className="w-3.5 h-3.5 text-[var(--safe)]" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-[var(--primary)]" />
+                )}
+                <span>
+                  {copiedInvite === 'code'
+                    ? locale === 'ar'
+                      ? 'تم نسخ الكود'
+                      : 'Code copied'
+                    : locale === 'ar'
+                    ? 'نسخ الكود'
+                    : 'Copy Code'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleCopyInvite('link', `${window.location.origin}/?invite=${patientInvite.code}`)
+                }
+                className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-xs font-medium hover:border-[var(--primary)] cursor-pointer"
+              >
+                {copiedInvite === 'link' ? (
+                  <Check className="w-3.5 h-3.5 text-[var(--safe)]" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-[var(--primary)]" />
+                )}
+                <span>
+                  {copiedInvite === 'link'
+                    ? locale === 'ar'
+                      ? 'تم نسخ الرابط'
+                      : 'Link copied'
+                    : locale === 'ar'
+                    ? 'نسخ رابط الدعوة'
+                    : 'Copy Invite Link'}
+                </span>
+              </button>
             </div>
           </div>
           <div className="flex items-center gap-4">
@@ -843,6 +1230,38 @@ export function DoctorPortal({
             <Button variant="ghost" onClick={() => setPatientInvite(null)}>
               {t(locale, 'close')}
             </Button>
+          </div>
+        </Card>
+      )}
+
+      {pendingDoctorLinks.length > 0 && (
+        <Card className="border-[var(--warm)]/40 bg-[var(--warm)]/5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-semibold flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[var(--warm)]" />
+              <span>
+                {locale === 'ar'
+                  ? `طلبات ربط بانتظار تأكيد المريض (${pendingDoctorLinks.length})`
+                  : `Pending Patient Confirmations (${pendingDoctorLinks.length})`}
+              </span>
+            </div>
+            <Button variant="ghost" onClick={() => onReload()} className="min-h-[34px] px-2.5 text-xs">
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>{locale === 'ar' ? 'تحديث' : 'Refresh'}</span>
+            </Button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {pendingDoctorLinks.map((pl) => (
+              <div
+                key={pl.id}
+                className="px-3 py-1.5 rounded-[10px] border border-[var(--warm)]/40 bg-[var(--surface)] text-xs flex items-center gap-2"
+              >
+                <span className="font-semibold">{pl.subjectName}</span>
+                <span className="text-[var(--mute)]">
+                  · {locale === 'ar' ? 'بانتظار تأكيد المريض' : 'Awaiting confirmation'}
+                </span>
+              </div>
+            ))}
           </div>
         </Card>
       )}

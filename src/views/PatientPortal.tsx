@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -11,14 +11,22 @@ import { QRCodeSVG } from 'qrcode.react';
 import {
   Calendar,
   Check,
+  Clock,
   Copy,
+  CreditCard,
   Download,
+  HeartHandshake,
   Home,
+  Moon,
+  Palette,
+  Sparkles,
+  Sun,
   MessageCircle,
   Plus,
   Send,
   Settings,
   Shield,
+  ShieldAlert,
   Trash2,
   TrendingUp,
   UserPlus,
@@ -27,6 +35,7 @@ import {
 import { DAILY_CHAT_CAP } from '../shared/safetyConfig';
 import { QuestionDef, selectQuestions } from '../shared/questionBank';
 import { assessRiskRules, combineRisk, scoreAssessment } from '../shared/riskEngine';
+import { evaluatePatientEntitlement } from '../shared/subscription';
 import { t } from '../shared/i18n';
 import {
   CareInvite,
@@ -35,16 +44,32 @@ import {
   CheckinAnswer,
   CountryCode,
   DailyCheckin,
+  DailyMedicationLog,
   Dialect,
   LinkPermissions,
   Locale,
+  Medication,
+  MedicationMissedReason,
+  PatientSubscription,
+  PaymentMethod,
+  PaymentRecord,
   PlatformConfig,
   RelativeAlertNotice,
   RiskLevel,
   SubjectConsent,
   SubjectRecord,
+  SubscriptionPlan,
   UserProfile,
 } from '../shared/types';
+import {
+  addDaysToDateId,
+  buildLogEntry,
+  formatDose,
+  localDateId,
+  MISSED_REASON_LABELS,
+  resolveEffectiveMedicationForDate,
+  summarizeAllMedicationsAdherence,
+} from '../shared/medications';
 import {
   acceptInviteCode,
   addChatMessage,
@@ -52,12 +77,20 @@ import {
   createAlertAndNotifyRelatives,
   createInviteCode,
   deleteMyAccountData,
+  getMySubscription,
+  listMedicationLogs,
+  listMedications,
+  listMyPayments,
+  listSubscriptionPlans,
   revokeLink,
   saveDailyCheckin,
+  submitPatientPaymentRequest,
   todayDateId,
   updateLinkPermissions,
   updateSubjectConsent,
+  upsertMedicationLogEntries,
 } from '../lib/repository';
+import { PatientMedicationsCard } from '../components/PatientMedicationsCard';
 import { assessAndReplyWithAgent, fetchCheckinReflection } from '../lib/agentClient';
 import {
   AnswerScale,
@@ -70,6 +103,7 @@ import {
   ConsentToggle,
   NumberStepper,
 } from '../components/ui';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import { RelativePortal } from './RelativeViews';
 
 type PatientTab = 'home' | 'trends' | 'circle' | 'settings';
@@ -81,6 +115,7 @@ type SubMode =
   | 'add_circle'
   | 'invite_created'
   | 'person_detail'
+  | 'subscription'
   | 'privacy'
   | 'delete_account';
 
@@ -93,6 +128,9 @@ export function PatientPortal({
   linksAsMember,
   relativeAlerts,
   platformConfig,
+  isAdmin = false,
+  doctorActivePatientsCount = 0,
+  supportingSignal = 0,
   onTriggerSafety,
   onReload,
   onUpdateProfile,
@@ -106,6 +144,9 @@ export function PatientPortal({
   linksAsMember: CareLink[];
   relativeAlerts: RelativeAlertNotice[];
   platformConfig?: PlatformConfig;
+  isAdmin?: boolean;
+  doctorActivePatientsCount?: number;
+  supportingSignal?: number;
   onTriggerSafety: (notifiedCount: number) => void;
   onReload: () => Promise<void>;
   onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void>;
@@ -126,10 +167,37 @@ export function PatientPortal({
   const [submittingCheckin, setSubmittingCheckin] = useState(false);
   const [checkinReflection, setCheckinReflection] = useState('');
   const [checkinWasOrange, setCheckinWasOrange] = useState(false);
+  const [missedMedIdsDraft, setMissedMedIdsDraft] = useState<string[]>([]);
+  const [missedMedReasonsDraft, setMissedMedReasonsDraft] = useState<
+    Record<string, MedicationMissedReason>
+  >({});
+
+  // Medications & Adherence Logs state
+  const [medications, setMedications] = useState<Medication[]>([]);
+  const [medicationLogs, setMedicationLogs] = useState<DailyMedicationLog[]>([]);
+
+  const loadMedicationsData = useCallback(async () => {
+    try {
+      const [meds, logs] = await Promise.all([
+        listMedications(subject.uid).catch(() => []),
+        listMedicationLogs(subject.uid, 30).catch(() => []),
+      ]);
+      setMedications(meds);
+      setMedicationLogs(logs);
+    } catch {
+      // Ignore quietly when offline
+    }
+  }, [subject.uid]);
+
+  useEffect(() => {
+    loadMedicationsData();
+  }, [loadMedicationsData]);
 
   // Chat state
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState('');
+  const [lastFailedPrompt, setLastFailedPrompt] = useState('');
   const [pendingClarification, setPendingClarification] = useState(false);
 
   // Circle & Invites state
@@ -147,9 +215,51 @@ export function PatientPortal({
   const [selectedPerson, setSelectedPerson] = useState<CareLink | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
 
-  // Settings / Delete state
+  // Settings / Delete / Billing state
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [toastMsg, setToastMsg] = useState('');
+  const [billingPlans, setBillingPlans] = useState<SubscriptionPlan[]>([]);
+  const [mySubscription, setMySubscription] = useState<PatientSubscription | null>(null);
+  const [myPayments, setMyPayments] = useState<PaymentRecord[]>([]);
+  const [selectedPlanId, setSelectedPlanId] = useState('');
+  const [payMethod, setPayMethod] = useState<Exclude<PaymentMethod, 'admin_manual'>>('instapay');
+  const [payReference, setPayReference] = useState('');
+  const [submittingPayment, setSubmittingPayment] = useState(false);
+
+  const loadBilling = useCallback(async () => {
+    try {
+      const [allPlans, sub, pays] = await Promise.all([
+        listSubscriptionPlans(),
+        getMySubscription(profile.uid),
+        listMyPayments(profile.uid),
+      ]);
+      const activePlans = allPlans.filter((p) => p.isActive);
+      const countryMatched = activePlans.filter(
+        (p) => p.country === 'ALL' || p.country === profile.country
+      );
+      const visiblePlans = countryMatched.length > 0 ? countryMatched : activePlans;
+      setBillingPlans(visiblePlans);
+      setMySubscription(sub);
+      setMyPayments(pays);
+      if (!selectedPlanId && visiblePlans.length > 0) {
+        setSelectedPlanId(visiblePlans[0].id);
+      }
+    } catch {
+      // Non-blocking: safety and follow-up always work
+    }
+  }, [profile.uid, profile.country, selectedPlanId]);
+
+  useEffect(() => {
+    loadBilling();
+  }, [loadBilling]);
+
+  useEffect(() => {
+    if (supportingSignal > 0) {
+      setTab('home');
+      setSubMode('main');
+      setHomeSegment('supporting');
+    }
+  }, [supportingSignal]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -161,6 +271,33 @@ export function PatientPortal({
   const activeDoctor = linksAsSubject.find((l) => l.type === 'doctor' && l.status === 'active');
   const activeRelatives = linksAsSubject.filter((l) => l.type === 'relative' && l.status === 'active');
   const pendingLinks = linksAsSubject.filter((l) => l.status === 'pending');
+  const openRelativeNotices = relativeAlerts.filter((n) => n.status === 'sent');
+
+  const entitlement = useMemo(
+    () =>
+      evaluatePatientEntitlement({
+        profile,
+        platformConfig,
+        subscription: mySubscription,
+        payments: myPayments,
+        doctorActivePatientsCount,
+        isAdmin,
+      }),
+    [profile, platformConfig, mySubscription, myPayments, doctorActivePatientsCount, isAdmin]
+  );
+
+  const openGatedFeature = (target: () => void) => {
+    if (entitlement.requiresSubscription) {
+      showToast(
+        locale === 'ar'
+          ? 'انتهت الفترة التجريبية — اختر باقة للمتابعة'
+          : 'Free trial ended — please subscribe to continue'
+      );
+      setSubMode('subscription');
+      return;
+    }
+    target();
+  };
 
   const knownNames = useMemo(
     () => [
@@ -173,21 +310,39 @@ export function PatientPortal({
 
   // Start daily check-in
   const startCheckin = () => {
-    const qs = selectQuestions(subject.protocolIds, checkins);
-    setCheckinQuestions(qs);
-    setQIdx(0);
-    setAnswers([]);
-    setSleepDraft(7);
-    setOpenTextDraft('');
-    setCheckinWasOrange(false);
-    setCheckinReflection('');
-    setSubMode('checkin');
+    openGatedFeature(() => {
+      const qs = selectQuestions(subject.protocolIds, checkins);
+      setCheckinQuestions(qs);
+      setQIdx(0);
+      setAnswers([]);
+      setMissedMedIdsDraft([]);
+      setMissedMedReasonsDraft({});
+      setSleepDraft(7);
+      setOpenTextDraft('');
+      setCheckinWasOrange(false);
+      setCheckinReflection('');
+      setSubMode('checkin');
+    });
   };
 
   const finalizeCheckin = async (finalAnswers: CheckinAnswer[], freeText: string) => {
     setSubmittingCheckin(true);
     try {
       const scores = scoreAssessment(finalAnswers);
+      const yesterdayId = addDaysToDateId(localDateId(), -1);
+      const dueYesterday = medications.filter((m) => {
+        const eff = resolveEffectiveMedicationForDate(m, yesterdayId);
+        return eff.state === 'active' || eff.state === 'tapering';
+      });
+      if (scores.medicationTaken === false && dueYesterday.length > 0 && missedMedIdsDraft.length > 0) {
+        const missedMeds = dueYesterday.filter((m) => missedMedIdsDraft.includes(m.id));
+        scores.missedMedicationIds = missedMeds.map((m) => m.id).slice(0, 20);
+        scores.missedMedicationNames = missedMeds.map((m) => {
+          const eff = resolveEffectiveMedicationForDate(m, yesterdayId);
+          return `${m.name} ${eff.effectiveDoseAmount}${eff.effectiveDoseUnit}`;
+        }).slice(0, 20);
+      }
+
       const rules = assessRiskRules({ scores, freeText, recentCheckins: checkins });
 
       let llmLevel: RiskLevel = 0;
@@ -218,6 +373,27 @@ export function PatientPortal({
         riskSource: llmLevel > rules.level ? 'combined' : 'rules',
         missed: false,
       });
+
+      // Persist per-medication adherence log for yesterday if patient has prescribed medications
+      if (dueYesterday.length > 0 && scores.medicationTaken !== undefined) {
+        const entries = dueYesterday.map((m) => {
+          const isMissed =
+            scores.medicationTaken === false && missedMedIdsDraft.includes(m.id);
+          return buildLogEntry({
+            med: m,
+            dateId: yesterdayId,
+            status: isMissed ? 'missed' : 'taken',
+            missedReason: isMissed ? missedMedReasonsDraft[m.id] || 'forgot' : undefined,
+          });
+        });
+        await upsertMedicationLogEntries({
+          subjectUid: subject.uid,
+          dateId: yesterdayId,
+          entries,
+          source: 'checkin',
+        }).catch(() => {});
+        await loadMedicationsData();
+      }
 
       const consentedRelatives = subject.consent.alertTrustedContact ? activeRelatives : [];
       if (finalLevel >= 1) {
@@ -257,13 +433,17 @@ export function PatientPortal({
   };
 
   // Send free talk chat turn
-  const handleSendChat = async (textOverride?: string) => {
+  const handleSendChat = async (textOverride?: string, skipSaveUser = false) => {
     const raw = (textOverride ?? chatInput).trim();
     if (!raw || chatLoading) return;
-    const todaysCount = messages.filter((m) => m.dayKey === todayId && m.role === 'user').length;
-    if (todaysCount >= DAILY_CHAT_CAP) return;
+    if (!skipSaveUser) {
+      const todaysCount = messages.filter((m) => m.dayKey === todayId && m.role === 'user').length;
+      if (todaysCount >= DAILY_CHAT_CAP) return;
+    }
 
     if (!textOverride) setChatInput('');
+    setChatError('');
+    setLastFailedPrompt('');
     setChatLoading(true);
     try {
       const ruleEval = assessRiskRules({ scores: {}, freeText: raw, recentCheckins: checkins });
@@ -271,20 +451,24 @@ export function PatientPortal({
         dialect: profile.dialect,
         message: raw,
         knownNames,
-        history: messages.slice(-6).map((m) => ({ role: m.role, text: m.text })),
+        history: messages
+          .slice(-6)
+          .map((m) => ({ role: m.role, text: m.text })),
         ruleRiskLevel: ruleEval.level,
         mode: 'chat',
       });
 
       const finalLevel = combineRisk(ruleEval.level, agentRes.llmRiskLevel);
 
-      await addChatMessage(subject.uid, {
-        role: 'user',
-        text: raw,
-        riskLevel: finalLevel,
-        riskReason: agentRes.llmReason || ruleEval.reasons[0],
-        dayKey: todayId,
-      });
+      if (!skipSaveUser) {
+        await addChatMessage(subject.uid, {
+          role: 'user',
+          text: raw,
+          riskLevel: finalLevel,
+          riskReason: agentRes.llmReason || ruleEval.reasons[0],
+          dayKey: todayId,
+        });
+      }
 
       const consentedRelatives = subject.consent.alertTrustedContact ? activeRelatives : [];
       if (finalLevel >= 1) {
@@ -310,17 +494,21 @@ export function PatientPortal({
         setPendingClarification(true);
       }
 
-      const fallbackReply =
-        locale === 'ar'
-          ? 'أنا سامعك ومهتم باللي بتمر بيه. لو حابب تكمل كلام أنا هنا، ولو محتاج دعم فوري زرار «محتاج مساعدة؟» فوق دايمًا.'
-          : 'I hear you and I am glad you shared that. Feel free to keep talking, or tap "Need help?" above anytime.';
-
-      await addChatMessage(subject.uid, {
-        role: 'agent',
-        text: agentRes.reply || fallbackReply,
-        riskLevel: 0,
-        dayKey: todayId,
-      });
+      if (agentRes.reply && !agentRes.fallback) {
+        await addChatMessage(subject.uid, {
+          role: 'agent',
+          text: agentRes.reply,
+          riskLevel: 0,
+          dayKey: todayId,
+        });
+      } else {
+        setChatError(
+          locale === 'ar'
+            ? 'تعذّر وصول رد المساعد الذكي حاليًا بسبب بطء الاتصال أو خطأ مؤقت. رسالتك محفوظة ويمكنك إعادة المحاولة، ولو محتاج دعم فوري زرار «محتاج مساعدة؟» فوق دايمًا.'
+            : 'The assistant reply could not be loaded right now due to a temporary connection issue. Your message is saved — you can retry, or tap "Need help?" above anytime.'
+        );
+        setLastFailedPrompt(raw);
+      }
 
       await onReload();
     } finally {
@@ -338,6 +526,39 @@ export function PatientPortal({
       energy: c.scores.energy ? c.scores.energy * 2 : null,
     }));
   }, [checkins, trendRange]);
+
+  // 7-day gentle check-in rhythm (non-judgmental consistency visual)
+  const rhythmDays = useMemo(() => {
+    const checkedSet = new Set(checkins.filter((c) => !c.missed).map((c) => c.date));
+    const days: { dateStr: string; label: string; done: boolean; isToday: boolean }[] = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const dateStr = d.toISOString().slice(0, 10);
+      const label = d.toLocaleDateString(locale === 'ar' ? 'ar-EG' : 'en-US', {
+        weekday: 'narrow',
+      });
+      days.push({
+        dateStr,
+        label,
+        done: checkedSet.has(dateStr),
+        isToday: i === 0,
+      });
+    }
+    return days;
+  }, [checkins, locale]);
+
+  const trendStats = useMemo(() => {
+    const validMoods = chartData.map((d) => d.mood).filter((v): v is number => v !== null);
+    const validSleeps = chartData.map((d) => d.sleep).filter((v): v is number => v !== null);
+    const avgMood = validMoods.length
+      ? (validMoods.reduce((a, b) => a + b, 0) / validMoods.length).toFixed(1)
+      : '—';
+    const avgSleep = validSleeps.length
+      ? (validSleeps.reduce((a, b) => a + b, 0) / validSleeps.length).toFixed(1)
+      : '—';
+    return { avgMood, avgSleep };
+  }, [chartData]);
 
   const todaysUserChatCount = messages.filter((m) => m.dayKey === todayId && m.role === 'user').length;
 
@@ -417,23 +638,161 @@ export function PatientPortal({
             </div>
           )}
 
-          {currentQ.kind === 'choice_list' && currentQ.options && (
-            <ChoiceList
-              options={currentQ.options}
-              value={answers.find((a) => a.questionId === currentQ.id)?.value as number | undefined}
-              locale={locale}
-              onSelect={(opt) => {
-                // C-SSRS immediate red interrupt (AT-01)
-                if (currentQ.id === 'cssrs_intent' && opt.value === 1) {
-                  const next = answers.filter((a) => a.questionId !== currentQ.id);
-                  next.push({ questionId: currentQ.id, module: currentQ.module, value: 1 });
-                  finalizeCheckin(next, openTextDraft);
-                  return;
-                }
-                recordAnswerAndAdvance(opt.value, locale === 'ar' ? opt.labelAr : opt.labelEn, true);
-              }}
-            />
-          )}
+          {currentQ.kind === 'choice_list' && currentQ.options && (() => {
+            const yesterdayId = addDaysToDateId(localDateId(), -1);
+            const dueYesterday =
+              currentQ.id === 'med_adherence'
+                ? medications.filter((m) => {
+                    const eff = resolveEffectiveMedicationForDate(m, yesterdayId);
+                    return eff.state === 'active' || eff.state === 'tapering';
+                  })
+                : [];
+            const selectedVal = answers.find((a) => a.questionId === currentQ.id)?.value as
+              | number
+              | undefined;
+            const showMedPicker =
+              currentQ.id === 'med_adherence' && selectedVal === 0 && dueYesterday.length > 0;
+
+            return (
+              <div className="space-y-4">
+                <ChoiceList
+                  options={currentQ.options}
+                  value={selectedVal}
+                  locale={locale}
+                  onSelect={(opt) => {
+                    // C-SSRS immediate red interrupt (AT-01)
+                    if (currentQ.id === 'cssrs_intent' && opt.value === 1) {
+                      const next = answers.filter((a) => a.questionId !== currentQ.id);
+                      next.push({ questionId: currentQ.id, module: currentQ.module, value: 1 });
+                      finalizeCheckin(next, openTextDraft);
+                      return;
+                    }
+                    // If patient says they missed medication and has prescribed meds, keep step open to specify which one(s)!
+                    if (currentQ.id === 'med_adherence' && opt.value === 0 && dueYesterday.length > 0) {
+                      recordAnswerAndAdvance(
+                        opt.value,
+                        locale === 'ar' ? opt.labelAr : opt.labelEn,
+                        false
+                      );
+                      return;
+                    }
+                    if (currentQ.id === 'med_adherence' && opt.value === 1) {
+                      setMissedMedIdsDraft([]);
+                    }
+                    recordAnswerAndAdvance(
+                      opt.value,
+                      locale === 'ar' ? opt.labelAr : opt.labelEn,
+                      true
+                    );
+                  }}
+                />
+
+                {showMedPicker && (
+                  <Card className="border-[var(--danger)]/40 bg-[var(--danger)]/5 space-y-3">
+                    <div className="space-y-0.5">
+                      <div className="text-sm font-bold text-[var(--ink)]">
+                        {locale === 'ar'
+                          ? 'أي دواء بالتحديد فوتّه امبارح؟'
+                          : 'Which specific medication(s) did you miss yesterday?'}
+                      </div>
+                      <p className="text-xs text-[var(--mute)]">
+                        {locale === 'ar'
+                          ? 'اختيارك بيساعد طبيبك يتابع خطتك بدقة.'
+                          : 'Selecting the exact medication helps your doctor track your plan accurately.'}
+                      </p>
+                    </div>
+                    <div className="space-y-2">
+                      {dueYesterday.map((m) => {
+                        const eff = resolveEffectiveMedicationForDate(m, yesterdayId);
+                        const checked = missedMedIdsDraft.includes(m.id);
+                        return (
+                          <div
+                            key={m.id}
+                            className={`p-3 rounded-[12px] border space-y-2 ${
+                              checked
+                                ? 'border-[var(--danger)] bg-[var(--surface)]'
+                                : 'border-[var(--line)] bg-[var(--surface)]/80'
+                            }`}
+                          >
+                            <label className="flex items-center justify-between gap-2 cursor-pointer">
+                              <div className="flex items-center gap-2.5">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setMissedMedIdsDraft((prev) =>
+                                      prev.includes(m.id)
+                                        ? prev.filter((id) => id !== m.id)
+                                        : [...prev, m.id]
+                                    )
+                                  }
+                                />
+                                <div>
+                                  <div className="text-sm font-semibold">{m.name}</div>
+                                  <div className="text-[11px] font-code text-[var(--mute)]">
+                                    {formatDose(
+                                      eff.effectiveDoseAmount,
+                                      eff.effectiveDoseUnit,
+                                      locale
+                                    )}
+                                    {eff.state === 'tapering'
+                                      ? locale === 'ar'
+                                        ? ' · تخفيف تدريجي'
+                                        : ' · tapering'
+                                      : ''}
+                                  </div>
+                                </div>
+                              </div>
+                            </label>
+                            {checked && (
+                              <div className="flex flex-wrap gap-1.5 pt-1">
+                                {(
+                                  [
+                                    'forgot',
+                                    'side_effects',
+                                    'ran_out',
+                                    'felt_better',
+                                    'cost',
+                                    'other',
+                                  ] as MedicationMissedReason[]
+                                ).map((r) => (
+                                  <button
+                                    key={r}
+                                    type="button"
+                                    onClick={() =>
+                                      setMissedMedReasonsDraft((prev) => ({
+                                        ...prev,
+                                        [m.id]: r,
+                                      }))
+                                    }
+                                    className={`text-[11px] px-2.5 py-1 rounded-[8px] border cursor-pointer ${
+                                      (missedMedReasonsDraft[m.id] || 'forgot') === r
+                                        ? 'bg-[var(--danger)] text-white border-[var(--danger)]'
+                                        : 'bg-[var(--bg)] border-[var(--line)] text-[var(--ink-2)]'
+                                    }`}
+                                  >
+                                    {MISSED_REASON_LABELS[r][locale]}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <Button
+                      variant="primary"
+                      className="w-full"
+                      disabled={missedMedIdsDraft.length === 0}
+                      onClick={() => setQIdx((i) => Math.min(total - 1, i + 1))}
+                    >
+                      {t(locale, 'next')}
+                    </Button>
+                  </Card>
+                )}
+              </div>
+            );
+          })()}
 
           {currentQ.kind === 'text_answer' && (
             <div className="space-y-4">
@@ -484,25 +843,38 @@ export function PatientPortal({
   // ─── Sub-screen: Check-in Done (S17) ───────────────────────────────────────
   if (subMode === 'checkin_done') {
     return (
-      <div className="max-w-md mx-auto py-10 text-center space-y-6">
-        <div className="w-16 h-16 rounded-full bg-[var(--warm)]/15 text-[var(--warm)] flex items-center justify-center mx-auto">
-          <Check className="w-8 h-8" strokeWidth={2} />
+      <div className="max-w-md mx-auto py-8 text-center space-y-6">
+        <div
+          className="rounded-[28px] border border-[var(--line)] p-8 space-y-5"
+          style={{
+            background:
+              'linear-gradient(150deg, var(--sage-soft) 0%, var(--surface) 55%, var(--warm-soft) 100%)',
+          }}
+        >
+          <div className="w-16 h-16 rounded-full bg-[var(--sage-soft)] text-[var(--sage)] border border-[var(--sage)]/25 flex items-center justify-center mx-auto">
+            <Check className="w-8 h-8" strokeWidth={2.2} />
+          </div>
+          <h2 className="text-[28px] font-bold text-balance">{t(locale, 'S17_title')}</h2>
+          {checkinReflection && (
+            <p className="text-[17px] text-[var(--ink-2)] leading-relaxed">{checkinReflection}</p>
+          )}
         </div>
-        <h2 className="text-[28px] font-bold">{t(locale, 'S17_title')}</h2>
-        {checkinReflection && (
-          <p className="text-[17px] text-[var(--ink-2)] leading-relaxed">{checkinReflection}</p>
-        )}
         {checkinWasOrange && (
-          <Card className="bg-[var(--primary-soft)]/50 border-[var(--primary)]/30 text-sm text-[var(--ink)]">
+          <Card className="bg-[var(--sky-soft)]/55 border-[var(--sky)]/30 text-sm text-[var(--ink)]">
             {t(locale, 'S17_orangeSoft')}
           </Card>
         )}
-        <div className="space-y-3 pt-2">
+        <div className="space-y-3 pt-1">
           <Button variant="primary" className="w-full" onClick={() => setSubMode('main')}>
             {t(locale, 'done')}
           </Button>
-          <Button variant="secondary" className="w-full" onClick={() => setSubMode('chat')}>
-            {t(locale, 'S09_talkMore')}
+          <Button
+            variant="secondary"
+            className="w-full bg-[var(--lavender-soft)]/50 border-[var(--lavender)]/30 hover:border-[var(--lavender)]"
+            onClick={() => setSubMode('chat')}
+          >
+            <MessageCircle className="w-4 h-4 text-[var(--lavender)]" strokeWidth={1.75} />
+            <span>{t(locale, 'S09_talkMore')}</span>
           </Button>
         </div>
       </div>
@@ -518,7 +890,7 @@ export function PatientPortal({
             <button
               type="button"
               onClick={() => setSubMode('main')}
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[var(--primary-soft)]/50 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[var(--lavender-soft)]/60 cursor-pointer"
             >
               <BackIcon locale={locale} />
             </button>
@@ -529,16 +901,21 @@ export function PatientPortal({
           </span>
         </div>
 
-        <div className="my-3 px-4 py-2.5 rounded-[12px] bg-[var(--primary-soft)]/60 text-xs text-[var(--ink-2)] text-center">
+        <div className="my-3 px-4 py-2.5 rounded-[14px] bg-[var(--lavender-soft)]/70 border border-[var(--lavender)]/20 text-xs text-[var(--ink-2)] text-center">
           {t(locale, 'S18_banner')}
         </div>
 
         <div className="flex-1 overflow-y-auto space-y-3 py-2">
           {messages.length === 0 && (
-            <div className="text-center py-10 text-sm text-[var(--mute)]">
-              {locale === 'ar'
-                ? 'المساحة دي ليك لو حابب تحكي عن يومك.'
-                : 'This space is yours whenever you want to reflect on your day.'}
+            <div className="text-center py-10 space-y-2">
+              <div className="w-12 h-12 rounded-full bg-[var(--lavender-soft)] text-[var(--lavender)] flex items-center justify-center mx-auto">
+                <MessageCircle className="w-5 h-5" strokeWidth={1.75} />
+              </div>
+              <p className="text-sm text-[var(--mute)]">
+                {locale === 'ar'
+                  ? 'المساحة دي ليك لو حابب تحكي عن يومك.'
+                  : 'This space is yours whenever you want to reflect on your day.'}
+              </p>
             </div>
           )}
           {messages.map((m) => (
@@ -547,10 +924,10 @@ export function PatientPortal({
               className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
             >
               <div
-                className={`max-w-[82%] px-4 py-3 rounded-[18px] text-[16px] leading-relaxed ${
+                className={`max-w-[82%] px-4 py-3 rounded-[20px] text-[16px] leading-relaxed ${
                   m.role === 'user'
-                    ? 'bg-[var(--primary-soft)] text-[var(--ink)]'
-                    : 'bg-[var(--surface)] border border-[var(--line)] text-[var(--ink)]'
+                    ? 'bg-[var(--primary-soft)] border border-[var(--primary)]/20 text-[var(--ink)]'
+                    : 'bg-[var(--lavender-soft)]/55 border border-[var(--lavender)]/25 text-[var(--ink)]'
                 }`}
               >
                 {m.text}
@@ -559,9 +936,23 @@ export function PatientPortal({
           ))}
           {chatLoading && (
             <div className="flex justify-start">
-              <div className="px-4 py-3 rounded-[18px] bg-[var(--surface)] border border-[var(--line)] text-sm text-[var(--mute)]">
+              <div className="px-4 py-3 rounded-[20px] bg-[var(--lavender-soft)]/55 border border-[var(--lavender)]/20 text-sm text-[var(--lavender)]">
                 {locale === 'ar' ? 'بيكتب…' : 'Thinking…'}
               </div>
+            </div>
+          )}
+          {chatError && !chatLoading && (
+            <div className="p-3 rounded-[16px] bg-[var(--warm-soft)]/45 border border-[var(--warm)]/40 text-sm text-[var(--ink-2)] space-y-2">
+              <p>{chatError}</p>
+              {lastFailedPrompt && (
+                <Button
+                  variant="secondary"
+                  className="text-sm py-2 px-3 min-h-[38px]"
+                  onClick={() => handleSendChat(lastFailedPrompt, true)}
+                >
+                  {locale === 'ar' ? 'إعادة المحاولة' : 'Retry reply'}
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -846,6 +1237,252 @@ export function PatientPortal({
     );
   }
 
+  // ─── Sub-screens: Subscription & Billing ──────────────────────────────────
+  if (subMode === 'subscription') {
+    const selectedPlan = billingPlans.find((p) => p.id === selectedPlanId) || billingPlans[0];
+    const hasPendingRequest = myPayments.some((p) => p.status === 'pending');
+    const isSubActive =
+      mySubscription?.status === 'active' && Date.parse(mySubscription.expiresAt) > Date.now();
+
+    return (
+      <div className="max-w-lg mx-auto space-y-5 pb-12">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setSubMode('main')}
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[var(--primary-soft)]/50 cursor-pointer"
+          >
+            <BackIcon locale={locale} />
+          </button>
+          <h2 className="text-2xl font-bold">{t(locale, 'S31_subscription')}</h2>
+        </div>
+
+        <Card
+          className={
+            isSubActive || entitlement.isDoctorFreeTier
+              ? 'border-[var(--safe)]/40 bg-[var(--safe-soft)]/30 space-y-2'
+              : entitlement.status === 'active_trial'
+              ? 'border-[var(--sky)]/40 bg-[var(--sky-soft)]/30 space-y-2'
+              : 'border-[var(--warm)]/40 bg-[var(--warm-soft)]/30 space-y-2'
+          }
+        >
+          <div className="text-xs text-[var(--mute)]">
+            {locale === 'ar' ? 'حالة اشتراكك الحالية' : 'Current Subscription & Trial Status'}
+          </div>
+          {isSubActive && mySubscription ? (
+            <>
+              <div className="text-lg font-bold text-[var(--safe)]">
+                {locale === 'ar' ? 'اشتراك نشط' : 'Active Subscription'} · {mySubscription.planName}
+              </div>
+              <div className="text-xs text-[var(--ink-2)] font-code tabular-nums">
+                {mySubscription.durationMonths}{' '}
+                {locale === 'ar' ? 'شهر' : 'mo'} · {mySubscription.amountPaid} {mySubscription.currency} ·{' '}
+                {locale === 'ar' ? 'ينتهي في' : 'expires'}{' '}
+                {new Date(mySubscription.expiresAt).toLocaleDateString()}
+              </div>
+            </>
+          ) : entitlement.isDoctorFreeTier ? (
+            <div className="text-sm font-semibold text-[var(--safe)]">
+              {locale === 'ar'
+                ? 'استخدام مجاني بالكامل (طبيب مرتبط بأكثر من ١٠ مرضى)'
+                : 'Free Platform Access Active (Doctor with >10 Linked Patients)'}
+            </div>
+          ) : entitlement.status === 'active_trial' ? (
+            <>
+              <div className="text-base font-bold text-[var(--ink)]">
+                {locale === 'ar'
+                  ? `فترة تجريبية مجانية — متبقي ${entitlement.trialDaysRemaining} من ${entitlement.trialDaysTotal} يوم`
+                  : `Free Trial Active — ${entitlement.trialDaysRemaining} of ${entitlement.trialDaysTotal} days remaining`}
+              </div>
+              <div className="text-xs text-[var(--ink-2)] font-code tabular-nums">
+                {locale === 'ar' ? 'تنتهي التجربة في' : 'Trial ends'}{' '}
+                {new Date(entitlement.trialEndsAtMs).toLocaleDateString()}
+              </div>
+            </>
+          ) : (
+            <div className="text-sm font-medium text-[var(--ink)]">
+              {hasPendingRequest
+                ? locale === 'ar'
+                  ? 'انتهت الفترة التجريبية — طلب اشتراكك قيد المراجعة من الإدارة لتفعيل الخدمة.'
+                  : 'Trial ended — your payment request is awaiting admin approval to resume tracking.'
+                : locale === 'ar'
+                ? `انتهت الفترة التجريبية المجانية (${entitlement.trialDaysTotal} يوم) — يلزم اختيار وتفعيل باقة اشتراك للاستمرار في متابعتك اليومية.`
+                : `Your ${entitlement.trialDaysTotal}-day free trial has ended — subscribe to a plan below to continue tracking.`}
+            </div>
+          )}
+          <p className="text-xs text-[var(--mute)] pt-1">
+            {locale === 'ar'
+              ? 'زر «محتاج مساعدة؟» وأرقام الطوارئ ودعم أقاربك متاحة مجانًا دائمًا بدون أي اشتراك.'
+              : 'Emergency numbers, "Need help?", and supporting loved ones as a relative are always 100% free.'}
+          </p>
+        </Card>
+
+        {/* Admin-Defined Plans */}
+        <Card className="space-y-4">
+          <h3 className="font-semibold text-lg">
+            {locale === 'ar' ? 'الباقات المتاحة' : 'Available Subscription Plans'}
+          </h3>
+
+          {billingPlans.length === 0 ? (
+            <p className="text-sm text-[var(--mute)]">
+              {locale === 'ar'
+                ? 'لم تُنشر باقات لهذه الدولة بعد. تواصل مع الدعم أو الأدمن.'
+                : 'No active plans published for your region yet.'}
+            </p>
+          ) : (
+            <>
+              <div className="space-y-2.5">
+                {billingPlans.map((plan) => {
+                  const selected = selectedPlan?.id === plan.id;
+                  const perMonth = (plan.amount / Math.max(1, plan.durationMonths)).toFixed(1);
+                  return (
+                    <button
+                      key={plan.id}
+                      type="button"
+                      onClick={() => setSelectedPlanId(plan.id)}
+                      className={`w-full text-start p-4 rounded-[16px] border transition-colors cursor-pointer ${
+                        selected
+                          ? 'border-[var(--primary)] bg-[var(--primary-soft)]/50'
+                          : 'border-[var(--line)] bg-[var(--bg)]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className="font-bold text-base">
+                            {locale === 'ar' ? plan.nameAr : plan.nameEn}
+                          </div>
+                          <div className="text-xs text-[var(--mute)]">
+                            {plan.durationMonths}{' '}
+                            {locale === 'ar' ? (plan.durationMonths === 1 ? 'شهر' : 'شهور') : 'months'}
+                            {(locale === 'ar' ? plan.descriptionAr : plan.descriptionEn)
+                              ? ` · ${locale === 'ar' ? plan.descriptionAr : plan.descriptionEn}`
+                              : ''}
+                          </div>
+                        </div>
+                        <div className="text-end shrink-0">
+                          <div className="font-bold font-code text-base tabular-nums text-[var(--primary)]">
+                            {plan.amount} {plan.currency}
+                          </div>
+                          <div className="text-[11px] font-code text-[var(--mute)] tabular-nums">
+                            {perMonth} {plan.currency}/mo
+                          </div>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedPlan && (
+                <div className="space-y-3 pt-3 border-t border-[var(--line)]">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-xs text-[var(--mute)] mb-1">
+                        {locale === 'ar' ? 'وسيلة الدفع' : 'Payment Method'}
+                      </label>
+                      <select
+                        value={payMethod}
+                        onChange={(e) =>
+                          setPayMethod(e.target.value as Exclude<PaymentMethod, 'admin_manual'>)
+                        }
+                        className="w-full min-h-[44px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+                      >
+                        <option value="instapay">InstaPay</option>
+                        <option value="bank_transfer">
+                          {locale === 'ar' ? 'تحويل بنكي' : 'Bank Transfer'}
+                        </option>
+                        <option value="card">{locale === 'ar' ? 'بطاقة بنكية' : 'Card'}</option>
+                        <option value="cash">{locale === 'ar' ? 'نقدي بالعيادة' : 'Clinic Cash'}</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[var(--mute)] mb-1">
+                        {locale === 'ar' ? 'رقم المرجع (اختياري)' : 'Reference (optional)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={payReference}
+                        onChange={(e) => setPayReference(e.target.value)}
+                        placeholder="TXN-1234"
+                        className="w-full min-h-[44px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] font-code text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <Button
+                    variant="primary"
+                    className="w-full"
+                    disabled={submittingPayment}
+                    onClick={async () => {
+                      setSubmittingPayment(true);
+                      try {
+                        await submitPatientPaymentRequest({
+                          patientUid: profile.uid,
+                          patientName: profile.displayName,
+                          plan: selectedPlan,
+                          method: payMethod,
+                          referenceCode: payReference,
+                        });
+                        setPayReference('');
+                        showToast(
+                          locale === 'ar'
+                            ? 'تم إرسال طلب الاشتراك للمراجعة'
+                            : 'Subscription payment request submitted'
+                        );
+                        await loadBilling();
+                      } finally {
+                        setSubmittingPayment(false);
+                      }
+                    }}
+                  >
+                    <CreditCard className="w-4 h-4" strokeWidth={1.75} />
+                    <span>
+                      {submittingPayment
+                        ? t(locale, 'loading')
+                        : locale === 'ar'
+                        ? `طلب تفعيل (${selectedPlan.amount} ${selectedPlan.currency})`
+                        : `Submit Request (${selectedPlan.amount} ${selectedPlan.currency})`}
+                    </span>
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+        </Card>
+
+        {myPayments.length > 0 && (
+          <Card className="space-y-3">
+            <h3 className="font-semibold">{locale === 'ar' ? 'سجل مدفوعاتي' : 'My Payment History'}</h3>
+            <div className="divide-y divide-[var(--line)] text-sm">
+              {myPayments.map((p) => (
+                <div key={p.id} className="py-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-medium">{p.planName}</div>
+                    <div className="text-xs text-[var(--mute)] font-code tabular-nums">
+                      {p.amount} {p.currency} · {p.method}
+                      {p.referenceCode ? ` · ${p.referenceCode}` : ''}
+                    </div>
+                  </div>
+                  <span
+                    className={`text-xs font-code font-semibold ${
+                      p.status === 'paid'
+                        ? 'text-[var(--safe)]'
+                        : p.status === 'pending'
+                        ? 'text-[var(--warm)]'
+                        : 'text-[var(--danger)]'
+                    }`}
+                  >
+                    {p.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
+      </div>
+    );
+  }
+
   // ─── Sub-screens: Privacy & Delete Account (S32-S33) ──────────────────────
   if (subMode === 'privacy') {
     const updateConsentField = async (patch: Partial<SubjectConsent>) => {
@@ -1017,44 +1654,280 @@ export function PatientPortal({
               onReload={onReload}
             />
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              <div className="lg:col-span-7 space-y-5">
-                {/* Today Check-in Card */}
-                <Card className="space-y-4">
-                  <div className="space-y-1">
-                    <p className="text-sm text-[var(--mute)]">
-                      {locale === 'ar' ? `أهلًا يا ${profile.displayName}` : `Hello, ${profile.displayName}`}
-                    </p>
-                    <h2 className="text-2xl font-bold">
-                      {doneToday ? t(locale, 'S09_doneTitle') : t(locale, 'S09_readyTitle')}
-                    </h2>
-                    {!doneToday && (
-                      <p className="text-sm text-[var(--ink-2)]">{t(locale, 'S09_readySub')}</p>
+            <div className="space-y-5">
+              {/* Surface urgent unacknowledged relative safety alert notices right in main user UI */}
+              {openRelativeNotices.length > 0 && (
+                <Card className="border-[var(--danger)]/45 bg-[var(--danger)]/10 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <ShieldAlert className="w-6 h-6 text-[var(--danger)] shrink-0" strokeWidth={1.85} />
+                    <div>
+                      <div className="font-bold text-sm text-[var(--danger)]">
+                        {locale === 'ar'
+                          ? `${openRelativeNotices[0].subjectName} قد يحتاج دعمك الآن`
+                          : `${openRelativeNotices[0].subjectName} may need your support now`}
+                      </div>
+                      <div className="text-xs text-[var(--ink-2)]">
+                        {locale === 'ar'
+                          ? 'افتح تبويب «اللي بتابعهم» للتواصل والاطمئنان عليه.'
+                          : 'Open "People I support" to check in and confirm.'}
+                      </div>
+                    </div>
+                  </div>
+                  <Button variant="danger" onClick={() => setHomeSegment('supporting')}>
+                    {t(locale, 'S09_segmentSupporting')}
+                  </Button>
+                </Card>
+              )}
+
+              {/* Active Free Trial Notice Strip */}
+              {entitlement.status === 'active_trial' && (
+                <Card className="py-3 px-4 border-[var(--sky)]/35 bg-[var(--sky-soft)]/35 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 text-sm">
+                    <Clock className="w-4 h-4 text-[var(--sky)] shrink-0" strokeWidth={1.85} />
+                    <span>
+                      {locale === 'ar'
+                        ? `فترة تجريبية مجانية: متبقي ${entitlement.trialDaysRemaining} من ${entitlement.trialDaysTotal} يوم`
+                        : `Free trial: ${entitlement.trialDaysRemaining} of ${entitlement.trialDaysTotal} days left`}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSubMode('subscription')}
+                    className="text-xs font-semibold text-[var(--primary)] underline cursor-pointer"
+                  >
+                    {locale === 'ar' ? 'عرض الباقات' : 'View plans'}
+                  </button>
+                </Card>
+              )}
+
+              {/* Trial Expired -> Mandated Subscription Gate */}
+              {entitlement.requiresSubscription ? (
+                <Card className="space-y-4 border-[var(--warm)]/45 bg-[var(--warm-soft)]/25">
+                  <div className="flex items-start gap-3.5">
+                    <div className="w-12 h-12 rounded-[16px] bg-[var(--warm-soft)] text-[var(--warm)] flex items-center justify-center shrink-0">
+                      <CreditCard className="w-6 h-6" strokeWidth={1.85} />
+                    </div>
+                    <div className="space-y-1">
+                      <h2 className="text-xl font-bold">
+                        {entitlement.hasPendingPayment
+                          ? locale === 'ar'
+                            ? 'طلب الاشتراك قيد المراجعة'
+                            : 'Subscription Approval Pending'
+                          : locale === 'ar'
+                          ? 'انتهت الفترة التجريبية — الاشتراك مطلوب للمتابعة'
+                          : 'Free Trial Ended — Subscription Required'}
+                      </h2>
+                      <p className="text-sm text-[var(--ink-2)] leading-relaxed">
+                        {entitlement.hasPendingPayment
+                          ? locale === 'ar'
+                            ? 'وصلنا طلب الدفع الخاص بك. فور تأكيده من الإدارة ستعود متابعتك اليومية والمحادثة للعمل تلقائيًا.'
+                            : 'Your payment request is under admin review. Daily check-ins and AI chat resume as soon as it is confirmed.'
+                          : locale === 'ar'
+                          ? `انتهت فترة التجربة المجانية (${entitlement.trialDaysTotal} يوم). اشترك في باقة شهرية أو لعدة شهور للاستمرار في المتابعة اليومية والشات الذكي.`
+                          : `Your ${entitlement.trialDaysTotal}-day free trial has ended. Choose an Admin-managed monthly or multi-month plan to continue check-ins and AI support.`}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-3">
+                    <Button variant="primary" onClick={() => setSubMode('subscription')}>
+                      <CreditCard className="w-4 h-4" strokeWidth={1.75} />
+                      <span>
+                        {entitlement.hasPendingPayment
+                          ? locale === 'ar'
+                            ? 'متابعة حالة الطلب / الباقات'
+                            : 'View Request & Plans'
+                          : locale === 'ar'
+                          ? 'اختر باقة الاشتراك الآن'
+                          : 'Choose Subscription Plan'}
+                      </span>
+                    </Button>
+                    {linksAsMember.some((l) => l.type === 'relative' && l.status === 'active') && (
+                      <Button variant="secondary" onClick={() => setHomeSegment('supporting')}>
+                        {t(locale, 'S09_segmentSupporting')}
+                      </Button>
                     )}
                   </div>
-
-                  {!doneToday ? (
-                    <Button variant="primary" className="w-full sm:w-auto" onClick={startCheckin}>
-                      {t(locale, 'S09_startCheckin')}
-                    </Button>
-                  ) : (
-                    <div className="flex flex-wrap gap-3">
-                      <Button variant="secondary" onClick={() => setSubMode('chat')}>
-                        <MessageCircle className="w-4 h-4 text-[var(--primary)]" strokeWidth={1.75} />
-                        <span>{t(locale, 'S09_talkMore')}</span>
-                      </Button>
-                      <Button variant="ghost" onClick={startCheckin}>
-                        {locale === 'ar' ? 'تحديث إجابات النهارده' : 'Update today’s check-in'}
-                      </Button>
-                    </div>
-                  )}
                 </Card>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                  <div className="lg:col-span-7 space-y-5">
+                    {/* Today Check-in Hero Card with gentle botanical dawn wash */}
+                    <Card
+                      className="space-y-5"
+                      style={{
+                        background: doneToday
+                          ? 'linear-gradient(145deg, var(--sage-soft) 0%, var(--surface) 58%, var(--sky-soft) 100%)'
+                          : 'linear-gradient(145deg, var(--primary-soft) 0%, var(--surface) 55%, var(--warm-soft) 100%)',
+                      }}
+                    >
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="space-y-1.5">
+                          <p className="text-sm font-medium text-[var(--ink-2)]">
+                            {locale === 'ar' ? `أهلًا يا ${profile.displayName}` : `Hello, ${profile.displayName}`}
+                          </p>
+                          <h2 className="text-2xl sm:text-[26px] font-bold text-balance">
+                            {doneToday ? t(locale, 'S09_doneTitle') : t(locale, 'S09_readyTitle')}
+                          </h2>
+                          {!doneToday && (
+                            <p className="text-sm text-[var(--ink-2)] leading-relaxed">{t(locale, 'S09_readySub')}</p>
+                          )}
+                        </div>
+
+                        <div
+                          className="w-12 h-12 rounded-[16px] flex items-center justify-center shrink-0"
+                          style={{
+                            backgroundColor: doneToday ? 'var(--sage-soft)' : 'var(--warm-soft)',
+                            color: doneToday ? 'var(--sage)' : 'var(--warm)',
+                          }}
+                        >
+                          {doneToday ? (
+                            <Check className="w-6 h-6" strokeWidth={2.2} />
+                          ) : (
+                            <Sun className="w-6 h-6" strokeWidth={1.85} />
+                          )}
+                        </div>
+                      </div>
+
+                      {/* 7-day calm check-in rhythm */}
+                      <div className="grid grid-cols-7 gap-1.5 pt-1">
+                        {rhythmDays.map((d) => (
+                          <div key={d.dateStr} className="flex flex-col items-center gap-1.5">
+                            <span className="text-[11px] font-medium text-[var(--mute)]">{d.label}</span>
+                            <div
+                              className={`w-9 h-9 rounded-full flex items-center justify-center border transition-colors ${
+                                d.done
+                                  ? 'bg-[var(--sage)] border-[var(--sage)] text-white'
+                                  : d.isToday
+                                  ? 'bg-[var(--warm-soft)] border-[var(--warm)] text-[var(--warm)]'
+                                  : 'bg-[var(--surface)]/80 border-[var(--line)] text-transparent'
+                              }`}
+                            >
+                              {d.done ? (
+                                <Check className="w-4 h-4" strokeWidth={2.4} />
+                              ) : d.isToday ? (
+                                <span className="w-2 h-2 rounded-full bg-[var(--warm)]" />
+                              ) : null}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+
+                      {!doneToday ? (
+                        <Button variant="primary" className="w-full sm:w-auto" onClick={startCheckin}>
+                          <Sparkles className="w-4 h-4" strokeWidth={1.85} />
+                          <span>{t(locale, 'S09_startCheckin')}</span>
+                        </Button>
+                      ) : (
+                        <div className="flex flex-wrap gap-3">
+                          <Button variant="lavender" onClick={() => openGatedFeature(() => setSubMode('chat'))}>
+                            <MessageCircle className="w-4 h-4" strokeWidth={1.85} />
+                            <span>{t(locale, 'S09_talkMore')}</span>
+                          </Button>
+                          <Button variant="secondary" onClick={startCheckin}>
+                            {locale === 'ar' ? 'تحديث إجابات النهارده' : 'Update today’s check-in'}
+                          </Button>
+                        </div>
+                      )}
+                    </Card>
+
+                    {/* Mobile-friendly colorful quick actions */}
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => openGatedFeature(() => setSubMode('chat'))}
+                        className="p-4 rounded-[20px] border border-[var(--lavender)]/25 bg-[var(--lavender-soft)]/70 hover:border-[var(--lavender)]/60 text-start active:scale-[0.98] transition-all cursor-pointer space-y-2.5"
+                      >
+                        <div className="w-10 h-10 rounded-[14px] bg-[var(--surface)] text-[var(--lavender)] flex items-center justify-center">
+                          <MessageCircle className="w-5 h-5" strokeWidth={1.85} />
+                        </div>
+                        <div>
+                          <div className="font-semibold text-[15px] text-[var(--ink)]">
+                            {locale === 'ar' ? 'فضفض شوية' : 'Talk freely'}
+                          </div>
+                          <div className="text-xs text-[var(--ink-2)]">
+                            {locale === 'ar' ? 'مساحة هادية ليك' : 'A quiet space'}
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setTab('circle')}
+                        className="p-4 rounded-[20px] border border-[var(--sky)]/25 bg-[var(--sky-soft)]/70 hover:border-[var(--sky)]/60 text-start active:scale-[0.98] transition-all cursor-pointer space-y-2.5"
+                      >
+                        <div className="w-10 h-10 rounded-[14px] bg-[var(--surface)] text-[var(--sky)] flex items-center justify-center">
+                          <HeartHandshake className="w-5 h-5" strokeWidth={1.85} />
+                        </div>
+                        <div>
+                          <div className="font-semibold text-[15px] text-[var(--ink)]">
+                            {t(locale, 'S09_circleTitle')}
+                          </div>
+                          <div className="text-xs text-[var(--ink-2)] tabular-nums">
+                            {activeDoctor ? 1 : 0} {locale === 'ar' ? 'دكتور' : 'doctor'} · {activeRelatives.length}{' '}
+                            {locale === 'ar' ? 'أقارب' : 'family'}
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+
+                {/* Daily Prescribed Medications Checklist & Taper Status */}
+                <PatientMedicationsCard
+                  locale={locale}
+                  medications={medications}
+                  medicationLogs={medicationLogs}
+                  onSaveEntry={async (entry) => {
+                    await upsertMedicationLogEntries({
+                      subjectUid: subject.uid,
+                      dateId: localDateId(),
+                      entries: [entry],
+                      source: 'home',
+                    });
+                    if (
+                      entry.status === 'missed' &&
+                      (entry.missedReason === 'side_effects' || entry.isTapering)
+                    ) {
+                      const consentedRelatives = subject.consent.alertTrustedContact
+                        ? activeRelatives
+                        : [];
+                      await createAlertAndNotifyRelatives({
+                        subjectUid: subject.uid,
+                        subjectName: profile.displayName,
+                        country: profile.country,
+                        level: 1,
+                        reasons: [
+                          entry.missedReason === 'side_effects'
+                            ? `Missed ${entry.medName} (${entry.prescribedDoseAmount}${entry.prescribedDoseUnit}) due to side effects`
+                            : `Missed tapering dose: ${entry.medName} (${entry.prescribedDoseAmount}${entry.prescribedDoseUnit})`,
+                        ],
+                        source: 'rules',
+                        safetyScreenShown: false,
+                        relativesToNotify: consentedRelatives,
+                      }).catch(() => {});
+                      showToast(
+                        locale === 'ar'
+                          ? 'تم تسجيل الجرعة وإخطار طبيبك للمتابعة.'
+                          : 'Saved — your doctor has been alerted to review this.'
+                      );
+                    } else {
+                      showToast(
+                        entry.status === 'taken'
+                          ? locale === 'ar'
+                            ? `تم تسجيل أخذ ${entry.medName}`
+                            : `Logged ${entry.medName} as taken`
+                          : locale === 'ar'
+                          ? `تم تسجيل تفويت ${entry.medName}`
+                          : `Logged ${entry.medName} as missed`
+                      );
+                    }
+                    await loadMedicationsData();
+                  }}
+                />
 
                 {/* Next Appointment Card */}
                 {subject.nextAppointmentAt && (
                   <Card className="flex items-center gap-4">
-                    <div className="w-11 h-11 rounded-[12px] bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center shrink-0">
-                      <Calendar className="w-5 h-5" strokeWidth={1.75} />
+                    <div className="w-12 h-12 rounded-[14px] bg-[var(--sky-soft)] text-[var(--sky)] flex items-center justify-center shrink-0">
+                      <Calendar className="w-5 h-5" strokeWidth={1.85} />
                     </div>
                     <div>
                       <div className="text-xs text-[var(--mute)]">{t(locale, 'S09_nextAppt')}</div>
@@ -1071,7 +1944,7 @@ export function PatientPortal({
 
                 {/* Pending Link Confirmations (S25) */}
                 {pendingLinks.map((pl) => (
-                  <Card key={pl.id} className="border-[var(--warm)] space-y-3">
+                  <Card key={pl.id} className="border-[var(--warm)] bg-[var(--warm-soft)]/35 space-y-3">
                     <div className="text-sm font-semibold">
                       {locale === 'ar'
                         ? `${pl.memberName} قبل دعوتك — ده الشخص الصح؟`
@@ -1123,6 +1996,12 @@ export function PatientPortal({
                     <div className="h-36 w-full" dir="ltr">
                       <ResponsiveContainer width="100%" height="100%">
                         <AreaChart data={chartData}>
+                          <defs>
+                            <linearGradient id="moodMiniFill" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="var(--primary)" stopOpacity={0.35} />
+                              <stop offset="95%" stopColor="var(--primary)" stopOpacity={0.02} />
+                            </linearGradient>
+                          </defs>
                           <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'var(--mute)' }} />
                           <YAxis domain={[0, 10]} hide />
                           <Tooltip />
@@ -1130,8 +2009,8 @@ export function PatientPortal({
                             type="monotone"
                             dataKey="mood"
                             stroke="var(--primary)"
-                            fill="var(--primary-soft)"
-                            strokeWidth={2}
+                            fill="url(#moodMiniFill)"
+                            strokeWidth={2.5}
                           />
                         </AreaChart>
                       </ResponsiveContainer>
@@ -1139,8 +2018,8 @@ export function PatientPortal({
                   )}
                 </Card>
 
-                {/* Care Circle strip */}
-                <Card className="space-y-3">
+                {/* Care Circle strip (interactive member buttons, zero static pill clutter) */}
+                <Card className="space-y-3.5">
                   <div className="flex items-center justify-between">
                     <h3 className="font-semibold text-[16px]">{t(locale, 'S09_circleTitle')}</h3>
                     <button
@@ -1153,25 +2032,56 @@ export function PatientPortal({
                   </div>
                   <div className="flex items-center gap-3 flex-wrap">
                     {activeDoctor && (
-                      <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[var(--primary-soft)] text-[var(--primary)] text-sm font-medium">
-                        <span>د. {activeDoctor.memberName}</span>
-                      </div>
-                    )}
-                    {activeRelatives.map((r) => (
-                      <div
-                        key={r.id}
-                        className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-[var(--bg)] border border-[var(--line)] text-sm"
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPerson(activeDoctor);
+                          setSubMode('person_detail');
+                        }}
+                        className="flex items-center gap-2.5 pe-3 ps-1.5 py-1.5 rounded-[14px] bg-[var(--sky-soft)]/70 border border-[var(--sky)]/25 text-sm font-medium text-[var(--ink)] hover:border-[var(--sky)] cursor-pointer transition-colors"
                       >
-                        <span>{r.memberName}</span>
-                      </div>
-                    ))}
+                        <span className="w-7 h-7 rounded-[10px] bg-[var(--sky)] text-white flex items-center justify-center text-xs font-bold">
+                          د
+                        </span>
+                        <span>{activeDoctor.memberName}</span>
+                      </button>
+                    )}
+                    {activeRelatives.map((r, idx) => {
+                      const tones = [
+                        { bg: 'var(--sage-soft)', fg: 'var(--sage)' },
+                        { bg: 'var(--warm-soft)', fg: 'var(--warm)' },
+                        { bg: 'var(--lavender-soft)', fg: 'var(--lavender)' },
+                      ];
+                      const tone = tones[idx % tones.length];
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedPerson(r);
+                            setSubMode('person_detail');
+                          }}
+                          className="flex items-center gap-2.5 pe-3 ps-1.5 py-1.5 rounded-[14px] bg-[var(--surface)] border border-[var(--line)] text-sm font-medium text-[var(--ink)] hover:border-[var(--primary)]/50 cursor-pointer transition-colors"
+                        >
+                          <span
+                            className="w-7 h-7 rounded-[10px] flex items-center justify-center text-xs font-bold"
+                            style={{ backgroundColor: tone.bg, color: tone.fg }}
+                          >
+                            {r.memberName.slice(0, 1)}
+                          </span>
+                          <span>{r.memberName}</span>
+                        </button>
+                      );
+                    })}
                     <button
                       type="button"
-                      onClick={() => {
-                        setTab('circle');
-                        setSubMode('add_circle');
-                      }}
-                      className="w-9 h-9 rounded-full border border-dashed border-[var(--primary)] text-[var(--primary)] flex items-center justify-center cursor-pointer"
+                      onClick={() =>
+                        openGatedFeature(() => {
+                          setTab('circle');
+                          setSubMode('add_circle');
+                        })
+                      }
+                      className="w-10 h-10 rounded-[14px] border border-dashed border-[var(--primary)] text-[var(--primary)] hover:bg-[var(--primary-soft)]/50 flex items-center justify-center cursor-pointer transition-colors"
                       aria-label={t(locale, 'S09_addCircle')}
                     >
                       <Plus className="w-4 h-4" strokeWidth={1.75} />
@@ -1179,6 +2089,8 @@ export function PatientPortal({
                   </div>
                 </Card>
               </div>
+            </div>
+              )}
             </div>
           )}
         </div>
@@ -1189,13 +2101,13 @@ export function PatientPortal({
         <div className="space-y-6">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <h2 className="text-2xl font-bold">{t(locale, 'S11_title')}</h2>
-            <div className="inline-flex p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)]">
+            <div className="inline-flex p-1 rounded-[14px] bg-[var(--surface)] border border-[var(--line)]">
               {([7, 30, 90] as const).map((r) => (
                 <button
                   key={r}
                   type="button"
                   onClick={() => setTrendRange(r)}
-                  className={`px-3.5 py-1.5 rounded-[8px] text-sm font-medium tabular-nums cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-[10px] text-sm font-medium tabular-nums cursor-pointer transition-colors ${
                     trendRange === r ? 'bg-[var(--primary)] text-white' : 'text-[var(--ink-2)]'
                   }`}
                 >
@@ -1205,50 +2117,144 @@ export function PatientPortal({
             </div>
           </div>
 
-          {chartData.length < 2 ? (
+          {entitlement.requiresSubscription ? (
+            <Card className="py-10 text-center space-y-4">
+              <p className="text-[var(--ink-2)]">
+                {locale === 'ar'
+                  ? 'انتهت الفترة التجريبية — اشترك لعرض تحليلات التطور والمزاج الكاملة.'
+                  : 'Your free trial has ended — subscribe to unlock full mood and sleep trends.'}
+              </p>
+              <Button variant="primary" onClick={() => setSubMode('subscription')}>
+                {locale === 'ar' ? 'عرض باقات الاشتراك' : 'View Subscription Plans'}
+              </Button>
+            </Card>
+          ) : chartData.length < 2 ? (
             <Card className="py-12 text-center text-[var(--ink-2)]">{t(locale, 'S11_empty')}</Card>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <Card className="space-y-3">
-                <h3 className="font-semibold">{t(locale, 'S11_mood')}</h3>
-                <div className="h-52" dir="ltr">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={chartData}>
-                      <XAxis dataKey="date" tick={{ fontSize: 12, fill: 'var(--mute)' }} />
-                      <YAxis domain={[0, 10]} tick={{ fontSize: 12, fill: 'var(--mute)' }} />
-                      <Tooltip />
-                      <Area
-                        type="monotone"
-                        dataKey="mood"
-                        stroke="var(--primary)"
-                        fill="var(--primary-soft)"
-                        strokeWidth={2}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
+            <div className="space-y-5">
+              {/* Calm colorful summary tiles */}
+              <div className="grid grid-cols-2 gap-3.5">
+                <Card
+                  className="flex items-center gap-3.5"
+                  style={{
+                    background: 'linear-gradient(135deg, var(--primary-soft) 0%, var(--surface) 75%)',
+                  }}
+                >
+                  <div className="w-11 h-11 rounded-[14px] bg-[var(--surface)] text-[var(--primary)] flex items-center justify-center shrink-0">
+                    <Sun className="w-5 h-5" strokeWidth={1.85} />
+                  </div>
+                  <div>
+                    <div className="text-xs text-[var(--ink-2)]">
+                      {locale === 'ar' ? 'متوسط المزاج' : 'Avg mood'}
+                    </div>
+                    <div className="text-2xl font-bold tabular-nums text-[var(--ink)]">
+                      {trendStats.avgMood}
+                    </div>
+                  </div>
+                </Card>
 
-              <Card className="space-y-3">
-                <h3 className="font-semibold">{t(locale, 'S11_sleep')}</h3>
-                <div className="h-52" dir="ltr">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={chartData}>
-                      <XAxis dataKey="date" tick={{ fontSize: 12, fill: 'var(--mute)' }} />
-                      <YAxis domain={[0, 14]} tick={{ fontSize: 12, fill: 'var(--mute)' }} />
-                      <Tooltip />
-                      <Area
-                        type="monotone"
-                        dataKey="sleep"
-                        stroke="var(--warm)"
-                        fill="var(--warm)"
-                        fillOpacity={0.18}
-                        strokeWidth={2}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
+                <Card
+                  className="flex items-center gap-3.5"
+                  style={{
+                    background: 'linear-gradient(135deg, var(--warm-soft) 0%, var(--surface) 75%)',
+                  }}
+                >
+                  <div className="w-11 h-11 rounded-[14px] bg-[var(--surface)] text-[var(--warm)] flex items-center justify-center shrink-0">
+                    <Moon className="w-5 h-5" strokeWidth={1.85} />
+                  </div>
+                  <div>
+                    <div className="text-xs text-[var(--ink-2)]">
+                      {locale === 'ar' ? 'متوسط النوم' : 'Avg sleep'}
+                    </div>
+                    <div className="text-2xl font-bold tabular-nums text-[var(--ink)]">
+                      {trendStats.avgSleep}
+                      <span className="text-sm font-normal text-[var(--mute)] ms-1">
+                        {locale === 'ar' ? 'س' : 'h'}
+                      </span>
+                    </div>
+                  </div>
+                </Card>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <Card className="space-y-3">
+                  <h3 className="font-semibold text-[var(--primary)]">{t(locale, 'S11_mood')}</h3>
+                  <div className="h-52" dir="ltr">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={chartData}>
+                        <defs>
+                          <linearGradient id="moodGradient" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="var(--primary)" stopOpacity={0.38} />
+                            <stop offset="95%" stopColor="var(--sage)" stopOpacity={0.03} />
+                          </linearGradient>
+                        </defs>
+                        <XAxis dataKey="date" tick={{ fontSize: 12, fill: 'var(--mute)' }} />
+                        <YAxis domain={[0, 10]} tick={{ fontSize: 12, fill: 'var(--mute)' }} />
+                        <Tooltip />
+                        <Area
+                          type="monotone"
+                          dataKey="mood"
+                          stroke="var(--primary)"
+                          fill="url(#moodGradient)"
+                          strokeWidth={2.5}
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                </Card>
+
+                <Card className="space-y-3">
+                  <h3 className="font-semibold text-[var(--warm)]">{t(locale, 'S11_sleep')}</h3>
+                  <div className="h-52" dir="ltr">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart data={chartData}>
+                        <defs>
+                          <linearGradient id="sleepGradient" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="var(--warm)" stopOpacity={0.38} />
+                            <stop offset="95%" stopColor="var(--lavender)" stopOpacity={0.04} />
+                          </linearGradient>
+                        </defs>
+                        <XAxis dataKey="date" tick={{ fontSize: 12, fill: 'var(--mute)' }} />
+                        <YAxis domain={[0, 14]} tick={{ fontSize: 12, fill: 'var(--mute)' }} />
+                        <Tooltip />
+                        <Area
+                          type="monotone"
+                          dataKey="sleep"
+                          stroke="var(--warm)"
+                          fill="url(#sleepGradient)"
+                          strokeWidth={2.5}
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                </Card>
+              </div>
+
+              {medicationLogs.length > 0 && (() => {
+                const adh = summarizeAllMedicationsAdherence(medicationLogs);
+                return (
+                  <Card className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-semibold text-base">
+                        {locale === 'ar' ? 'الالتزام بالأدوية' : 'Medication Adherence'}
+                      </h3>
+                      <span className="font-code font-bold text-lg text-[var(--primary)]">
+                        {adh.overallPct !== null ? `${adh.overallPct}%` : '—'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-[var(--mute)]">
+                      {adh.takenTotal} {locale === 'ar' ? 'جرعة أُخذت' : 'taken'} · {adh.missedTotal}{' '}
+                      {locale === 'ar' ? 'جرعة فائتة' : 'missed'}
+                    </div>
+                    {adh.mostMissedMed && (
+                      <div className="text-xs text-[var(--danger)] font-medium">
+                        {locale === 'ar' ? 'أكثر دواء فائت:' : 'Most missed:'}{' '}
+                        {adh.mostMissedMed.medName} ({adh.mostMissedMed.count})
+                      </div>
+                    )}
+                  </Card>
+                );
+              })()}
             </div>
           )}
         </div>
@@ -1259,13 +2265,13 @@ export function PatientPortal({
         <div className="max-w-2xl mx-auto space-y-5">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-2xl font-bold">{t(locale, 'S22_title')}</h2>
-            <Button variant="primary" onClick={() => setSubMode('add_circle')}>
+            <Button variant="primary" onClick={() => openGatedFeature(() => setSubMode('add_circle'))}>
               <UserPlus className="w-4 h-4" strokeWidth={1.75} />
               <span>{t(locale, 'S22_addRelative')}</span>
             </Button>
           </div>
 
-          {/* Join by Invite Code */}
+          {/* Join by Invite Code (rejects self-invite) */}
           <Card className="space-y-3">
             <div className="text-sm font-medium">{t(locale, 'S22_enterCode')}</div>
             <div className="flex gap-2">
@@ -1286,6 +2292,8 @@ export function PatientPortal({
                 variant="secondary"
                 disabled={joinCodeInput.trim().length < 6}
                 onClick={async () => {
+                  setJoinError('');
+                  setJoinSuccess('');
                   try {
                     const inv = await acceptInviteCode({
                       code: joinCodeInput,
@@ -1300,15 +2308,30 @@ export function PatientPortal({
                     );
                     await onReload();
                   } catch (e) {
-                    setJoinError(e instanceof Error ? e.message : 'Invalid code');
+                    const raw = e instanceof Error ? e.message : '';
+                    if (raw.includes('SELF_INVITE_FORBIDDEN')) {
+                      setJoinError(
+                        locale === 'ar'
+                          ? 'مرفوض: لا يمكنك إضافة نفسك باستخدام كود دعوتك.'
+                          : 'Rejected: You cannot add yourself using your own invite code.'
+                      );
+                    } else if (raw.includes('ALREADY_LINKED')) {
+                      setJoinError(
+                        locale === 'ar'
+                          ? 'أنت مرتبط بالفعل بهذا الشخص.'
+                          : 'You are already linked with this person.'
+                      );
+                    } else {
+                      setJoinError(raw || (locale === 'ar' ? 'كود غير صالح' : 'Invalid code'));
+                    }
                   }
                 }}
               >
                 {locale === 'ar' ? 'تأكيد' : 'Join'}
               </Button>
             </div>
-            {joinError && <p className="text-xs text-[var(--danger)]">{joinError}</p>}
-            {joinSuccess && <p className="text-xs text-[var(--primary)]">{joinSuccess}</p>}
+            {joinError && <p className="text-xs text-[var(--danger)] font-medium">{joinError}</p>}
+            {joinSuccess && <p className="text-xs text-[var(--primary)] font-medium">{joinSuccess}</p>}
           </Card>
 
           {/* Doctor Section */}
@@ -1323,7 +2346,7 @@ export function PatientPortal({
                 className="flex items-center justify-between"
               >
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center font-bold">
+                  <div className="w-11 h-11 rounded-[14px] bg-[var(--sky-soft)] text-[var(--sky)] flex items-center justify-center font-bold">
                     د
                   </div>
                   <div>
@@ -1333,7 +2356,7 @@ export function PatientPortal({
                     </div>
                   </div>
                 </div>
-                <span className="text-sm text-[var(--primary)]">{locale === 'ar' ? 'إدارة' : 'Manage'}</span>
+                <span className="text-sm font-medium text-[var(--sky)]">{locale === 'ar' ? 'إدارة' : 'Manage'}</span>
               </Card>
             ) : (
               <Card
@@ -1341,7 +2364,7 @@ export function PatientPortal({
                   setInviteTargetType('doctor');
                   setSubMode('add_circle');
                 }}
-                className="text-center py-6 text-[var(--primary)] font-medium"
+                className="text-center py-6 bg-[var(--sky-soft)]/45 border-[var(--sky)]/30 text-[var(--sky)] font-medium"
               >
                 + {t(locale, 'S22_addDoctor')}
               </Card>
@@ -1351,29 +2374,40 @@ export function PatientPortal({
           {/* Relatives Section */}
           <div className="space-y-2.5">
             <h3 className="text-sm font-semibold text-[var(--mute)]">{t(locale, 'S22_relatives')}</h3>
-            {activeRelatives.map((rel) => (
-              <Card
-                key={rel.id}
-                onClick={() => {
-                  setSelectedPerson(rel);
-                  setSubMode('person_detail');
-                }}
-                className="flex items-center justify-between"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center font-bold">
-                    {rel.memberName.slice(0, 1)}
-                  </div>
-                  <div>
-                    <div className="font-semibold">{rel.memberName}</div>
-                    <div className="text-xs text-[var(--mute)]">
-                      {rel.relation} · {locale === 'ar' ? 'متصل' : 'Connected'}
+            {activeRelatives.map((rel, idx) => {
+              const tones = [
+                { bg: 'var(--sage-soft)', fg: 'var(--sage)' },
+                { bg: 'var(--warm-soft)', fg: 'var(--warm)' },
+                { bg: 'var(--lavender-soft)', fg: 'var(--lavender)' },
+              ];
+              const tone = tones[idx % tones.length];
+              return (
+                <Card
+                  key={rel.id}
+                  onClick={() => {
+                    setSelectedPerson(rel);
+                    setSubMode('person_detail');
+                  }}
+                  className="flex items-center justify-between"
+                >
+                  <div className="flex items-center gap-3">
+                    <div
+                      className="w-11 h-11 rounded-[14px] flex items-center justify-center font-bold"
+                      style={{ backgroundColor: tone.bg, color: tone.fg }}
+                    >
+                      {rel.memberName.slice(0, 1)}
+                    </div>
+                    <div>
+                      <div className="font-semibold">{rel.memberName}</div>
+                      <div className="text-xs text-[var(--mute)]">
+                        {rel.relation} · {locale === 'ar' ? 'متصل' : 'Connected'}
+                      </div>
                     </div>
                   </div>
-                </div>
-                <span className="text-sm text-[var(--primary)]">{locale === 'ar' ? 'إدارة' : 'Manage'}</span>
-              </Card>
-            ))}
+                  <span className="text-sm font-medium text-[var(--primary)]">{locale === 'ar' ? 'إدارة' : 'Manage'}</span>
+                </Card>
+              );
+            })}
           </div>
 
           <p className="text-xs text-[var(--mute)] text-center">{t(locale, 'S22_info')}</p>
@@ -1413,7 +2447,12 @@ export function PatientPortal({
               </select>
             </div>
             <div className="flex items-center justify-between pt-3 border-t border-[var(--line)]">
-              <span className="font-medium">{locale === 'ar' ? 'المظهر' : 'Theme'}</span>
+              <span className="flex items-center gap-2.5 font-medium">
+                <span className="w-8 h-8 rounded-[10px] bg-[var(--warm-soft)] text-[var(--warm)] flex items-center justify-center">
+                  <Palette className="w-4 h-4" strokeWidth={1.85} />
+                </span>
+                <span>{locale === 'ar' ? 'المظهر' : 'Theme'}</span>
+              </span>
               <Button
                 variant="secondary"
                 onClick={() =>
@@ -1446,11 +2485,45 @@ export function PatientPortal({
           <Card className="p-0 overflow-hidden">
             <button
               type="button"
-              onClick={() => setSubMode('privacy')}
-              className="w-full px-5 py-4 flex items-center justify-between hover:bg-[var(--primary-soft)]/30 cursor-pointer border-b border-[var(--line)]"
+              onClick={() => setSubMode('subscription')}
+              className="w-full px-5 py-4 flex items-center justify-between hover:bg-[var(--primary-soft)]/35 cursor-pointer border-b border-[var(--line)]"
             >
               <span className="flex items-center gap-3 font-medium">
-                <Shield className="w-5 h-5 text-[var(--primary)]" strokeWidth={1.75} />
+                <span className="w-9 h-9 rounded-[12px] bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center">
+                  <CreditCard className="w-4 h-4" strokeWidth={1.85} />
+                </span>
+                <span className="text-start">
+                  <span className="block">{t(locale, 'S31_subscription')}</span>
+                  <span className="block text-xs text-[var(--mute)] font-normal">
+                    {entitlement.status === 'active_subscription' && mySubscription
+                      ? `${locale === 'ar' ? 'نشط حتى' : 'Active until'} ${new Date(
+                          mySubscription.expiresAt
+                        ).toLocaleDateString()}`
+                      : entitlement.isDoctorFreeTier
+                      ? locale === 'ar'
+                        ? 'مجاني (>١٠ مرضى مرتبطين)'
+                        : 'Free Doctor Access (>10 Patients)'
+                      : entitlement.status === 'active_trial'
+                      ? locale === 'ar'
+                        ? `فترة تجريبية: متبقي ${entitlement.trialDaysRemaining} يوم`
+                        : `Free trial: ${entitlement.trialDaysRemaining} days left`
+                      : locale === 'ar'
+                      ? 'انتهت التجربة — الاشتراك مطلوب'
+                      : 'Trial ended — subscription required'}
+                  </span>
+                </span>
+              </span>
+              <BackIcon locale={locale === 'ar' ? 'en' : 'ar'} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubMode('privacy')}
+              className="w-full px-5 py-4 flex items-center justify-between hover:bg-[var(--lavender-soft)]/40 cursor-pointer border-b border-[var(--line)]"
+            >
+              <span className="flex items-center gap-3 font-medium">
+                <span className="w-9 h-9 rounded-[12px] bg-[var(--lavender-soft)] text-[var(--lavender)] flex items-center justify-center">
+                  <Shield className="w-4 h-4" strokeWidth={1.85} />
+                </span>
                 <span>{locale === 'ar' ? 'الخصوصية والموافقات' : 'Privacy & Consents'}</span>
               </span>
               <BackIcon locale={locale === 'ar' ? 'en' : 'ar'} />
@@ -1470,20 +2543,47 @@ export function PatientPortal({
               <span className="font-medium">{locale === 'ar' ? 'حذف الحساب' : 'Delete account'}</span>
             </button>
           </Card>
+
+          <PWAInstallButton locale={locale} variant="secondary" className="w-full" />
         </div>
       )}
 
-      {/* C02 BottomNav (mobile/tablet thumb zone + clean bottom anchor) */}
+      {/* C02 BottomNav (mobile/tablet thumb zone + calm colorful active highlights) */}
       <nav
-        className="fixed bottom-0 inset-x-0 z-30 bg-[var(--surface)]/95 backdrop-blur-md border-t border-[var(--line)]"
+        className="fixed bottom-0 inset-x-0 z-30 pb-safe bg-[var(--surface)]/92 backdrop-blur-md border-t border-[var(--line)]"
         aria-label="Primary navigation"
       >
         <div className="max-w-2xl mx-auto grid grid-cols-4 h-16">
           {[
-            { id: 'home' as PatientTab, label: t(locale, 'tabHome'), icon: Home },
-            { id: 'trends' as PatientTab, label: t(locale, 'tabTrends'), icon: TrendingUp },
-            { id: 'circle' as PatientTab, label: t(locale, 'tabCircle'), icon: Users, badge: pendingLinks.length > 0 },
-            { id: 'settings' as PatientTab, label: t(locale, 'tabSettings'), icon: Settings },
+            {
+              id: 'home' as PatientTab,
+              label: t(locale, 'tabHome'),
+              icon: Home,
+              activeColor: 'var(--primary)',
+              activeSoft: 'var(--primary-soft)',
+            },
+            {
+              id: 'trends' as PatientTab,
+              label: t(locale, 'tabTrends'),
+              icon: TrendingUp,
+              activeColor: 'var(--warm)',
+              activeSoft: 'var(--warm-soft)',
+            },
+            {
+              id: 'circle' as PatientTab,
+              label: t(locale, 'tabCircle'),
+              icon: Users,
+              badge: pendingLinks.length > 0,
+              activeColor: 'var(--sky)',
+              activeSoft: 'var(--sky-soft)',
+            },
+            {
+              id: 'settings' as PatientTab,
+              label: t(locale, 'tabSettings'),
+              icon: Settings,
+              activeColor: 'var(--lavender)',
+              activeSoft: 'var(--lavender-soft)',
+            },
           ].map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -1495,14 +2595,20 @@ export function PatientPortal({
                   setTab(item.id);
                   setSubMode('main');
                 }}
-                className={`relative flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
-                  active ? 'text-[var(--primary)] font-semibold' : 'text-[var(--mute)]'
+                style={active ? { color: item.activeColor } : undefined}
+                className={`relative flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
+                  active ? 'font-semibold' : 'text-[var(--mute)]'
                 }`}
               >
-                <Icon className="w-5 h-5" strokeWidth={active ? 2.2 : 1.75} />
+                <span
+                  className="px-3.5 py-1 rounded-full transition-colors"
+                  style={active ? { backgroundColor: item.activeSoft } : undefined}
+                >
+                  <Icon className="w-5 h-5" strokeWidth={active ? 2.2 : 1.75} />
+                </span>
                 <span className="text-[11px]">{item.label}</span>
                 {item.badge && (
-                  <span className="absolute top-2.5 ms-5 w-2 h-2 rounded-full bg-[var(--warm)]" />
+                  <span className="absolute top-2 ms-6 w-2 h-2 rounded-full bg-[var(--warm)]" />
                 )}
               </button>
             );

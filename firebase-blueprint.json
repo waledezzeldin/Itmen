@@ -250,6 +250,7 @@
         "emergencyPolice": { "type": "string", "minLength": 2, "maxLength": 20 },
         "mentalHealthHotline": { "type": "string", "minLength": 2, "maxLength": 30 },
         "consentVersion": { "type": "integer" },
+        "trialDays": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "updatedBy": { "type": "string", "maxLength": 128 }
       },
@@ -284,6 +285,151 @@
         "at": { "type": "string", "format": "date-time" }
       },
       "required": ["actorUid", "action", "at"]
+    },
+    "SubscriptionPlan": {
+      "title": "SubscriptionPlan",
+      "description": "Admin-managed monthly or multi-month patient subscription plan",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameAr": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "nameEn": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "descriptionAr": { "type": "string", "maxLength": 300 },
+        "descriptionEn": { "type": "string", "maxLength": 300 },
+        "durationMonths": { "type": "integer" },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["EGP", "AED", "SAR", "USD"] },
+        "country": { "type": "string", "enum": ["ALL", "EG", "AE", "SA"] },
+        "isActive": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nameAr", "nameEn", "durationMonths", "amount", "currency", "country", "isActive", "createdAt", "updatedAt"]
+    },
+    "PatientSubscription": {
+      "title": "PatientSubscription",
+      "description": "Active or historical subscription state for a patient (doctors never pay; >10 patients free)",
+      "type": "object",
+      "properties": {
+        "subjectUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "planId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "durationMonths": { "type": "integer" },
+        "amountPaid": { "type": "number" },
+        "currency": { "type": "string", "enum": ["EGP", "AED", "SAR", "USD"] },
+        "status": { "type": "string", "enum": ["pending", "active", "expired", "cancelled"] },
+        "startedAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "expiresAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subjectUid", "patientName", "planId", "planName", "durationMonths", "amountPaid", "currency", "status", "startedAt", "expiresAt", "createdAt", "updatedAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Patient payment request and admin-verified payment ledger",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "planId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "durationMonths": { "type": "integer" },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["EGP", "AED", "SAR", "USD"] },
+        "method": { "type": "string", "enum": ["bank_transfer", "instapay", "card", "cash", "admin_manual"] },
+        "referenceCode": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "paid", "rejected", "refunded"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 300 },
+        "paidAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "patientUid", "patientName", "planId", "planName", "durationMonths", "amount", "currency", "method", "status", "createdAt", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Platform administrator account or pending admin access request",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "roleLabel": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["pending", "active", "revoked"] },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "status", "createdAt", "updatedAt"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Admin-created pre-approval invite matched against verified Google email or Phone OTP",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "contactType": { "type": "string", "enum": ["email", "phone"] },
+        "email": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "roleLabel": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["open", "claimed", "revoked"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "claimedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "displayName", "contactType", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Medication": {
+      "title": "Medication",
+      "description": "Doctor-prescribed patient medication with exact dose, schedule, and optional date-based gradual taper plan until stop",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "form": { "type": "string", "enum": ["tablet", "capsule", "liquid", "drops", "injection", "other"] },
+        "doseAmount": { "type": "number" },
+        "doseUnit": { "type": "string", "enum": ["mg", "ml", "mcg", "g", "tab", "drop"] },
+        "doseLabel": { "type": "string", "maxLength": 80 },
+        "frequency": { "type": "string", "enum": ["once_daily", "twice_daily", "three_times_daily", "as_needed", "weekly"] },
+        "timesOfDay": { "type": "array" },
+        "instructions": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "tapering", "stopped"] },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "taperSteps": { "type": "array" },
+        "stopDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "stopReason": { "type": "string", "maxLength": 300 },
+        "prescribedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "prescribedByName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "form", "doseAmount", "doseUnit", "frequency", "timesOfDay", "status", "startDate", "taperSteps", "prescribedByUid", "prescribedByName", "createdAt", "updatedAt"]
+    },
+    "DailyMedicationLog": {
+      "title": "DailyMedicationLog",
+      "description": "Compact daily per-medication adherence log capturing exact taken/missed medications and missed reasons",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "entries": { "type": "array" },
+        "takenCount": { "type": "integer" },
+        "missedCount": { "type": "integer" },
+        "skippedCount": { "type": "integer" },
+        "source": { "type": "string", "enum": ["home", "checkin"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "entries", "takenCount", "missedCount", "skippedCount", "source", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -335,6 +481,14 @@
       "schema": { "$ref": "#/entities/PreVisitSummary" },
       "description": "AI-generated pre-visit summaries"
     },
+    "/subjects/{subjectUid}/medications/{medId}": {
+      "schema": { "$ref": "#/entities/Medication" },
+      "description": "Doctor-prescribed medications with exact dose and date-based tapering schedule"
+    },
+    "/subjects/{subjectUid}/medicationLogs/{dateId}": {
+      "schema": { "$ref": "#/entities/DailyMedicationLog" },
+      "description": "Patient daily per-medication adherence logs"
+    },
     "/relativeAlerts/{noticeId}": {
       "schema": { "$ref": "#/entities/RelativeAlertNotice" },
       "description": "Sanitized non-clinical red alert notices for relatives"
@@ -350,6 +504,26 @@
     "/auditLog/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Audit trail of clinical views, approvals, and link revocations"
+    },
+    "/subscriptionPlans/{planId}": {
+      "schema": { "$ref": "#/entities/SubscriptionPlan" },
+      "description": "Admin-managed monthly or multi-month patient subscription plans"
+    },
+    "/patientSubscriptions/{subjectUid}": {
+      "schema": { "$ref": "#/entities/PatientSubscription" },
+      "description": "Patient subscription entitlements (admin-approved only; doctor free tier >10 linked patients)"
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Patient payment requests and admin-verified payment ledger"
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Platform administrators and pending admin access requests"
+    },
+    "/adminInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Admin-created pre-approvals for new admins by email or phone"
     }
   }
 }

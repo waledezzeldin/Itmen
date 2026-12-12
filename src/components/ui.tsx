@@ -11,16 +11,18 @@ export function Button({
   children,
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
-  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
+  variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'warm' | 'lavender';
 }) {
   const base =
-    'inline-flex items-center justify-center gap-2 rounded-[14px] px-5 py-3 min-h-[48px] font-medium text-[16px] transition-all duration-200 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]';
+    'inline-flex items-center justify-center gap-2 rounded-[16px] px-5 py-3 min-h-[48px] font-medium text-[16px] transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]';
   const styles: Record<string, string> = {
-    primary: 'bg-[var(--primary)] text-white hover:opacity-95 active:scale-[0.99]',
+    primary: 'bg-[var(--primary)] text-white shadow-sm shadow-[var(--primary)]/15 hover:opacity-95',
     secondary:
-      'bg-transparent border border-[var(--line)] text-[var(--ink)] hover:bg-[var(--primary-soft)]/50',
+      'bg-[var(--surface)] border border-[var(--line)] text-[var(--ink)] hover:border-[var(--primary)]/50 hover:bg-[var(--primary-soft)]/35',
     ghost: 'bg-transparent text-[var(--primary)] hover:bg-[var(--primary-soft)]/50',
-    danger: 'bg-[var(--danger)] text-white hover:opacity-95 active:scale-[0.99]',
+    danger: 'bg-[var(--danger)] text-white shadow-sm shadow-[var(--danger)]/20 hover:opacity-95',
+    warm: 'bg-[var(--warm)] text-white shadow-sm shadow-[var(--warm)]/20 hover:opacity-95',
+    lavender: 'bg-[var(--lavender)] text-white shadow-sm shadow-[var(--lavender)]/20 hover:opacity-95',
   };
   return (
     <button className={`${base} ${styles[variant]} ${className}`} {...props}>
@@ -35,43 +37,49 @@ export function HelpButton({ locale, onClick }: { locale: Locale; onClick: () =>
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[44px] rounded-full bg-[var(--primary-soft)] text-[var(--primary)] text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer hover:opacity-90 transition-opacity focus-visible:outline-2 focus-visible:outline-[var(--primary)]"
+      className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[44px] rounded-full bg-[var(--warm-soft)] border border-[var(--warm)]/30 text-[var(--ink)] text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer hover:border-[var(--warm)]/60 active:scale-[0.98] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-[var(--primary)]"
     >
-      <LifeBuoy className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+      <LifeBuoy className="w-4 h-4 text-[var(--warm)] shrink-0" strokeWidth={2} />
       <span>{t(locale, 'needHelp')}</span>
     </button>
   );
 }
 
-// C10 Card (single-elevation hairline border, zero nesting clutter)
+// C10 Card (single-elevation hairline border, calm playful surface support)
 export function Card({
   className = '',
   children,
   onClick,
+  style,
 }: {
   className?: string;
   children: React.ReactNode;
   onClick?: () => void;
+  style?: React.CSSProperties;
 }) {
   if (onClick) {
     return (
       <button
         type="button"
         onClick={onClick}
-        className={`w-full text-start bg-[var(--surface)] border border-[var(--line)] rounded-[20px] p-5 hover:border-[var(--primary)]/50 transition-colors cursor-pointer ${className}`}
+        style={style}
+        className={`w-full text-start bg-[var(--surface)] border border-[var(--line)] rounded-[22px] p-5 hover:border-[var(--primary)]/50 active:scale-[0.99] transition-all duration-150 cursor-pointer ${className}`}
       >
         {children}
       </button>
     );
   }
   return (
-    <div className={`bg-[var(--surface)] border border-[var(--line)] rounded-[20px] p-5 ${className}`}>
+    <div
+      style={style}
+      className={`bg-[var(--surface)] border border-[var(--line)] rounded-[22px] p-5 ${className}`}
+    >
       {children}
     </div>
   );
 }
 
-// C09 Progress dots
+// C09 Progress dots (calm botanical gradient across steps)
 export function CheckinProgress({
   current,
   total,
@@ -83,19 +91,27 @@ export function CheckinProgress({
 }) {
   const srText =
     locale === 'ar' ? `سؤال ${current + 1} من ${total}` : `Question ${current + 1} of ${total}`;
+  const activeColors = [
+    'bg-[var(--lavender)]',
+    'bg-[var(--sky)]',
+    'bg-[var(--primary)]',
+    'bg-[var(--sage)]',
+    'bg-[var(--warm)]',
+  ];
   return (
     <div className="flex items-center gap-2" aria-label={srText}>
       {Array.from({ length: total }).map((_, idx) => {
         const isCurrent = idx === current;
         const isDone = idx < current;
+        const colorCls = activeColors[idx % activeColors.length];
         return (
           <span
             key={idx}
             className={`h-2.5 rounded-full transition-all duration-200 ${
               isCurrent
-                ? 'w-6 bg-[var(--primary)]'
+                ? `w-7 ${colorCls}`
                 : isDone
-                ? 'w-2.5 bg-[var(--primary)]/40'
+                ? `w-2.5 ${colorCls} opacity-55`
                 : 'w-2.5 bg-[var(--line)]'
             }`}
           />
@@ -105,9 +121,8 @@ export function CheckinProgress({
   );
 }
 
-// Minimal neutral SVG line indicators for C05 AnswerScale (never distressed faces, never red/green)
+// Neutral SVG horizon/wave indicators with calm non-judgmental pastel accents
 function NeutralLevelIcon({ level }: { level: number }) {
-  // Concentric / horizon bars indicating subjective intensity neutrally
   return (
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.75" />
@@ -119,6 +134,15 @@ function NeutralLevelIcon({ level }: { level: number }) {
     </svg>
   );
 }
+
+// Calm non-judgmental palette per subjective scale option (never red/green)
+const SCALE_TINTS: Record<number, { soft: string; accent: string }> = {
+  1: { soft: 'var(--lavender-soft)', accent: 'var(--lavender)' },
+  2: { soft: 'var(--sky-soft)', accent: 'var(--sky)' },
+  3: { soft: 'var(--primary-soft)', accent: 'var(--primary)' },
+  4: { soft: 'var(--sage-soft)', accent: 'var(--sage)' },
+  5: { soft: 'var(--warm-soft)', accent: 'var(--warm)' },
+};
 
 // C05 AnswerScale
 export function AnswerScale({
@@ -136,6 +160,7 @@ export function AnswerScale({
     <div className="space-y-3" role="radiogroup">
       {options.map((opt) => {
         const selected = value === opt.value;
+        const tint = SCALE_TINTS[opt.value] || SCALE_TINTS[3];
         return (
           <button
             key={opt.value}
@@ -143,13 +168,27 @@ export function AnswerScale({
             role="radio"
             aria-checked={selected}
             onClick={() => onSelect(opt)}
-            className={`w-full min-h-[56px] px-4 py-3 rounded-[14px] border flex items-center gap-3.5 text-start transition-colors cursor-pointer ${
+            style={
               selected
-                ? 'bg-[var(--primary-soft)] border-[var(--primary)] text-[var(--primary)] font-semibold'
+                ? {
+                    backgroundColor: tint.soft,
+                    borderColor: tint.accent,
+                  }
+                : undefined
+            }
+            className={`w-full min-h-[58px] px-4 py-3 rounded-[18px] border flex items-center gap-3.5 text-start transition-all duration-150 active:scale-[0.99] cursor-pointer ${
+              selected
+                ? 'text-[var(--ink)] font-semibold'
                 : 'bg-[var(--surface)] border-[var(--line)] text-[var(--ink)] hover:border-[var(--primary)]/50'
             }`}
           >
-            <span className={selected ? 'text-[var(--primary)]' : 'text-[var(--mute)]'}>
+            <span
+              className="w-10 h-10 rounded-[12px] flex items-center justify-center shrink-0 transition-colors"
+              style={{
+                backgroundColor: tint.soft,
+                color: tint.accent,
+              }}
+            >
               <NeutralLevelIcon level={opt.value} />
             </span>
             <span className="text-[17px]">{locale === 'ar' ? opt.labelAr : opt.labelEn}</span>
@@ -173,22 +212,27 @@ export function NumberStepper({
   const quickValues = [4, 6, 8, 10];
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-center gap-6 py-4">
+      <div
+        className="rounded-[24px] border border-[var(--line)] p-6 flex items-center justify-center gap-6"
+        style={{
+          background: 'linear-gradient(135deg, var(--lavender-soft) 0%, var(--surface) 55%, var(--warm-soft) 100%)',
+        }}
+      >
         <button
           type="button"
           onClick={() => onChange(Math.max(0, Number((value - 0.5).toFixed(1))))}
           aria-label={locale === 'ar' ? 'نقص نص ساعة' : 'Decrease by 0.5 hours'}
-          className="w-14 h-14 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] flex items-center justify-center text-[var(--ink)] hover:border-[var(--primary)] cursor-pointer"
+          className="w-14 h-14 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] flex items-center justify-center text-[var(--ink)] hover:border-[var(--lavender)] active:scale-[0.96] transition-transform cursor-pointer"
         >
           <Minus className="w-6 h-6" strokeWidth={1.75} />
         </button>
 
         <div className="min-w-[120px] text-center">
-          <div className="text-[40px] font-bold tabular-nums leading-none text-[var(--ink)]">
+          <div className="text-[44px] font-bold tabular-nums leading-none text-[var(--ink)]">
             {value}
           </div>
-          <div className="text-sm text-[var(--mute)] mt-1">
-            {locale === 'ar' ? 'ساعة' : 'hours'}
+          <div className="text-sm font-medium text-[var(--lavender)] mt-1.5">
+            {locale === 'ar' ? 'ساعة نوم' : 'hours slept'}
           </div>
         </div>
 
@@ -196,7 +240,7 @@ export function NumberStepper({
           type="button"
           onClick={() => onChange(Math.min(16, Number((value + 0.5).toFixed(1))))}
           aria-label={locale === 'ar' ? 'زود نص ساعة' : 'Increase by 0.5 hours'}
-          className="w-14 h-14 rounded-[14px] border border-[var(--line)] bg-[var(--surface)] flex items-center justify-center text-[var(--ink)] hover:border-[var(--primary)] cursor-pointer"
+          className="w-14 h-14 rounded-[16px] border border-[var(--line)] bg-[var(--surface)] flex items-center justify-center text-[var(--ink)] hover:border-[var(--warm)] active:scale-[0.96] transition-transform cursor-pointer"
         >
           <Plus className="w-6 h-6" strokeWidth={1.75} />
         </button>
@@ -208,10 +252,10 @@ export function NumberStepper({
             key={q}
             type="button"
             onClick={() => onChange(q)}
-            className={`min-h-[44px] px-4 rounded-full border text-sm font-medium tabular-nums cursor-pointer transition-colors ${
+            className={`min-h-[44px] px-4 rounded-full border text-sm font-medium tabular-nums cursor-pointer active:scale-[0.97] transition-all duration-150 ${
               value === q
-                ? 'bg-[var(--primary-soft)] border-[var(--primary)] text-[var(--primary)]'
-                : 'bg-[var(--surface)] border-[var(--line)] text-[var(--ink-2)] hover:border-[var(--primary)]/50'
+                ? 'bg-[var(--lavender-soft)] border-[var(--lavender)] text-[var(--ink)] font-semibold'
+                : 'bg-[var(--surface)] border-[var(--line)] text-[var(--ink-2)] hover:border-[var(--lavender)]/50'
             }`}
           >
             {q} {locale === 'ar' ? 'ساعات' : 'h'}
@@ -234,10 +278,17 @@ export function ChoiceList({
   locale: Locale;
   onSelect: (opt: ScaleOption) => void;
 }) {
+  const palette = [
+    { soft: 'var(--sage-soft)', accent: 'var(--sage)' },
+    { soft: 'var(--sky-soft)', accent: 'var(--sky)' },
+    { soft: 'var(--lavender-soft)', accent: 'var(--lavender)' },
+    { soft: 'var(--warm-soft)', accent: 'var(--warm)' },
+  ];
   return (
     <div className="space-y-3" role="radiogroup">
-      {options.map((opt) => {
+      {options.map((opt, idx) => {
         const selected = value === opt.value;
+        const tone = palette[idx % palette.length];
         return (
           <button
             key={opt.value}
@@ -245,9 +296,14 @@ export function ChoiceList({
             role="radio"
             aria-checked={selected}
             onClick={() => onSelect(opt)}
-            className={`w-full min-h-[56px] px-4 py-3.5 rounded-[14px] border flex items-center justify-between gap-3 text-start transition-colors cursor-pointer ${
+            style={
               selected
-                ? 'bg-[var(--primary-soft)] border-[var(--primary)] text-[var(--primary)] font-semibold'
+                ? { backgroundColor: tone.soft, borderColor: tone.accent }
+                : undefined
+            }
+            className={`w-full min-h-[58px] px-4 py-3.5 rounded-[18px] border flex items-center justify-between gap-3 text-start transition-all duration-150 active:scale-[0.99] cursor-pointer ${
+              selected
+                ? 'text-[var(--ink)] font-semibold'
                 : 'bg-[var(--surface)] border-[var(--line)] text-[var(--ink)] hover:border-[var(--primary)]/50'
             }`}
           >
@@ -255,11 +311,15 @@ export function ChoiceList({
               {locale === 'ar' ? opt.labelAr : opt.labelEn}
             </span>
             <span
-              className={`w-5 h-5 rounded-full border-2 shrink-0 flex items-center justify-center ${
-                selected ? 'border-[var(--primary)]' : 'border-[var(--line)]'
-              }`}
+              className="w-5 h-5 rounded-full border-2 shrink-0 flex items-center justify-center transition-colors"
+              style={{ borderColor: selected ? tone.accent : 'var(--line)' }}
             >
-              {selected && <span className="w-2.5 h-2.5 rounded-full bg-[var(--primary)]" />}
+              {selected && (
+                <span
+                  className="w-2.5 h-2.5 rounded-full"
+                  style={{ backgroundColor: tone.accent }}
+                />
+              )}
             </span>
           </button>
         );
@@ -288,7 +348,7 @@ export function BottomSheet({
       aria-modal="true"
       aria-label={title}
     >
-      <div className="w-full md:max-w-lg bg-[var(--surface)] border border-[var(--line)] rounded-t-[24px] md:rounded-[24px] p-6 max-h-[90vh] overflow-y-auto space-y-5">
+      <div className="w-full md:max-w-lg bg-[var(--surface)] border border-[var(--line)] rounded-t-[28px] md:rounded-[24px] p-6 max-h-[90vh] overflow-y-auto space-y-5">
         <div className="w-10 h-1 rounded-full bg-[var(--line)] mx-auto md:hidden" />
         <div className="flex items-center justify-between gap-4">
           <h2 className="text-xl font-semibold text-[var(--ink)]">{title}</h2>
@@ -334,7 +394,7 @@ export function ConsentToggle({
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={`relative w-12 h-7 rounded-full transition-colors shrink-0 mt-0.5 cursor-pointer disabled:opacity-40 ${
-          checked ? 'bg-[var(--primary)]' : 'bg-[var(--line)]'
+          checked ? 'bg-[var(--sage)]' : 'bg-[var(--line)]'
         }`}
       >
         <span
@@ -356,9 +416,9 @@ export function RiskBadge({ level, locale }: { level: RiskLevel; locale: Locale 
     0: {
       labelAr: 'مستقر',
       labelEn: 'Stable',
-      dotClass: 'w-1.5 h-1.5 bg-[var(--mute)]',
-      textClass: 'text-[var(--ink-2)]',
-      bgClass: 'bg-[var(--bg)] border-[var(--line)]',
+      dotClass: 'w-1.5 h-1.5 bg-[var(--sage)]',
+      textClass: 'text-[var(--sage)]',
+      bgClass: 'bg-[var(--sage-soft)] border-[var(--sage)]/30',
     },
     1: {
       labelAr: 'أصفر',

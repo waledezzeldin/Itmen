@@ -1,18 +1,75 @@
-import React, { useEffect, useState } from 'react';
-import { ShieldCheck, Building2, Activity, Globe, FileText, Check, X } from 'lucide-react';
-import { BUNDLED_SAFETY_CONFIG } from '../shared/safetyConfig';
-import { t } from '../shared/i18n';
-import { AuditLog, Clinic, CountryCode, DoctorProfile, Locale, PlatformConfig } from '../shared/types';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ShieldCheck,
+  Building2,
+  Globe,
+  FileText,
+  Check,
+  X,
+  CreditCard,
+  Users,
+  Plus,
+  Sparkles,
+  Trash2,
+  Pause,
+  Play,
+  RotateCcw,
+  Clock,
+  UserCheck,
+  UserPlus,
+  Mail,
+  Smartphone,
+  KeyRound,
+  Ban,
+} from 'lucide-react';
+import { BUNDLED_SAFETY_CONFIG, DEFAULT_TRIAL_DAYS } from '../shared/safetyConfig';
+import { t } from '../shared/i18n';
+import {
+  AdminInvite,
+  AdminMember,
+  AuditLog,
+  CareLink,
+  Clinic,
+  CountryCode,
+  CurrencyCode,
+  DoctorProfile,
+  Locale,
+  PatientSubscription,
+  PaymentMethod,
+  PaymentRecord,
+  PlanCountryScope,
+  PlatformConfig,
+  SubscriptionPlan,
+} from '../shared/types';
+import {
+  adminAssignPatientSubscription,
+  createAdminInvite,
+  createAdminMemberDirectly,
   createClinic,
+  deleteSubscriptionPlan,
+  listAdminInvitesForAdmin,
+  listAllAdminMembersForAdmin,
+  listAllDoctorLinksForAdmin,
   listAllDoctorsForAdmin,
+  listAllPaymentsForAdmin,
   listAuditLogs,
   listClinics,
+  listPatientSubscriptionsForAdmin,
   listPlatformConfigs,
+  listSubscriptionPlans,
+  reviewAdminMember,
+  reviewPaymentAndActivateSubscription,
+  revokeAdminInvite,
+  seedStarterSubscriptionPlans,
+  toggleSubscriptionPlan,
   upsertPlatformConfig,
+  upsertSubscriptionPlan,
   verifyOrRejectDoctor,
 } from '../lib/repository';
 import { Button, Card } from '../components/ui';
+
+type AdminTab = 'business' | 'payments' | 'verify' | 'admins' | 'config' | 'audit';
+const SUPER_ADMIN_EMAIL = 'waled.ezzeldin@gmail.com';
 
 export function AdminPortal({
   adminUid,
@@ -23,14 +80,66 @@ export function AdminPortal({
   locale: Locale;
   isAdmin: boolean;
 }) {
-  const [tab, setTab] = useState<'business' | 'verify' | 'config' | 'audit'>('business');
+  const [tab, setTab] = useState<AdminTab>('business');
   const [doctors, setDoctors] = useState<DoctorProfile[]>([]);
   const [clinics, setClinics] = useState<Clinic[]>([]);
   const [configs, setConfigs] = useState<PlatformConfig[]>(Object.values(BUNDLED_SAFETY_CONFIG));
   const [audits, setAudits] = useState<AuditLog[]>([]);
+  const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
+  const [subscriptions, setSubscriptions] = useState<PatientSubscription[]>([]);
+  const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [doctorLinks, setDoctorLinks] = useState<CareLink[]>([]);
+  const [adminMembers, setAdminMembers] = useState<AdminMember[]>([]);
+  const [adminInvites, setAdminInvites] = useState<AdminInvite[]>([]);
   const [loading, setLoading] = useState(true);
+  const [busyMsg, setBusyMsg] = useState('');
+
+  // Business tab state
   const [newClinicName, setNewClinicName] = useState('');
   const [newClinicCountry, setNewClinicCountry] = useState<CountryCode>('EG');
+
+  // Plan builder state
+  const [editingPlanId, setEditingPlanId] = useState<string | undefined>(undefined);
+  const [planNameAr, setPlanNameAr] = useState('');
+  const [planNameEn, setPlanNameEn] = useState('');
+  const [planDescAr, setPlanDescAr] = useState('');
+  const [planDescEn, setPlanDescEn] = useState('');
+  const [planMonths, setPlanMonths] = useState<number>(1);
+  const [planAmount, setPlanAmount] = useState<number>(250);
+  const [planCurrency, setPlanCurrency] = useState<CurrencyCode>('EGP');
+  const [planCountry, setPlanCountry] = useState<PlanCountryScope>('EG');
+  const [planActive, setPlanActive] = useState<boolean>(true);
+  const [savingPlan, setSavingPlan] = useState(false);
+
+  // Manual subscription assignment state
+  const [assignPatientUid, setAssignPatientUid] = useState('');
+  const [assignPatientName, setAssignPatientName] = useState('');
+  const [assignSelectedPlanId, setAssignSelectedPlanId] = useState<string>('custom');
+  const [assignMonths, setAssignMonths] = useState<number>(1);
+  const [assignAmount, setAssignAmount] = useState<number>(250);
+  const [assignCurrency, setAssignCurrency] = useState<CurrencyCode>('EGP');
+  const [assignMethod, setAssignMethod] = useState<PaymentMethod>('admin_manual');
+  const [assignNote, setAssignNote] = useState('');
+  const [savingAssign, setSavingAssign] = useState(false);
+
+  // Admin team creation form state
+  const [adminCreateMode, setAdminCreateMode] = useState<'email' | 'phone' | 'uid'>('email');
+  const [newAdminName, setNewAdminName] = useState('');
+  const [newAdminContact, setNewAdminContact] = useState('');
+  const [newAdminRoleLabel, setNewAdminRoleLabel] = useState('');
+  const [savingNewAdmin, setSavingNewAdmin] = useState(false);
+  const [adminActionError, setAdminActionError] = useState('');
+
+  // Payment review note
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+
+  // Trial duration drafts per country
+  const [trialDrafts, setTrialDrafts] = useState<Record<CountryCode, number>>({
+    EG: DEFAULT_TRIAL_DAYS,
+    AE: DEFAULT_TRIAL_DAYS,
+    SA: DEFAULT_TRIAL_DAYS,
+  });
+  const [savingTrialCountry, setSavingTrialCountry] = useState<CountryCode | null>(null);
 
   const loadAll = async () => {
     if (!isAdmin) {
@@ -39,16 +148,37 @@ export function AdminPortal({
     }
     setLoading(true);
     try {
-      const [docs, clns, cfgs, aud] = await Promise.all([
+      const [docs, clns, cfgs, aud, plns, subs, pays, dLinks, aMembers, aInvites] = await Promise.all([
         listAllDoctorsForAdmin(),
         listClinics(),
         listPlatformConfigs(),
         listAuditLogs(),
+        listSubscriptionPlans(),
+        listPatientSubscriptionsForAdmin(),
+        listAllPaymentsForAdmin(),
+        listAllDoctorLinksForAdmin(),
+        listAllAdminMembersForAdmin().catch(() => [] as AdminMember[]),
+        listAdminInvitesForAdmin().catch(() => [] as AdminInvite[]),
       ]);
       setDoctors(docs);
       setClinics(clns);
-      setConfigs(cfgs);
+      const mergedConfigs = (['EG', 'AE', 'SA'] as CountryCode[]).map((c) => {
+        const found = cfgs.find((item) => item.country === c) || BUNDLED_SAFETY_CONFIG[c];
+        return { ...found, trialDays: found.trialDays ?? DEFAULT_TRIAL_DAYS };
+      });
+      setConfigs(mergedConfigs);
+      setTrialDrafts({
+        EG: mergedConfigs.find((c) => c.country === 'EG')?.trialDays ?? DEFAULT_TRIAL_DAYS,
+        AE: mergedConfigs.find((c) => c.country === 'AE')?.trialDays ?? DEFAULT_TRIAL_DAYS,
+        SA: mergedConfigs.find((c) => c.country === 'SA')?.trialDays ?? DEFAULT_TRIAL_DAYS,
+      });
       setAudits(aud);
+      setPlans(plns);
+      setSubscriptions(subs);
+      setPayments(pays);
+      setDoctorLinks(dLinks);
+      setAdminMembers(aMembers);
+      setAdminInvites(aInvites);
     } finally {
       setLoading(false);
     }
@@ -57,6 +187,38 @@ export function AdminPortal({
   useEffect(() => {
     loadAll();
   }, [isAdmin]);
+
+  const doctorLinkCounts = useMemo(() => {
+    const counts = new Map<string, { name: string; active: number; total: number }>();
+    for (const d of doctors) {
+      counts.set(d.uid, { name: d.displayName, active: 0, total: 0 });
+    }
+    for (const lk of doctorLinks) {
+      const cur = counts.get(lk.memberUid) || { name: lk.memberName, active: 0, total: 0 };
+      cur.total += 1;
+      if (lk.status === 'active') cur.active += 1;
+      counts.set(lk.memberUid, cur);
+    }
+    return counts;
+  }, [doctors, doctorLinks]);
+
+  const freeTierDoctorsCount = useMemo(() => {
+    let n = 0;
+    doctorLinkCounts.forEach((v) => {
+      if (v.active > 10) n += 1;
+    });
+    return n;
+  }, [doctorLinkCounts]);
+
+  const paidRevenueByCurrency = useMemo(() => {
+    const sums: Record<string, number> = {};
+    for (const p of payments) {
+      if (p.status === 'paid') {
+        sums[p.currency] = (sums[p.currency] || 0) + (Number(p.amount) || 0);
+      }
+    }
+    return sums;
+  }, [payments]);
 
   if (!isAdmin) {
     return (
@@ -77,6 +239,137 @@ export function AdminPortal({
   const totalUsers = clinics.reduce((sum, c) => sum + c.activeUsersCount, 0);
   const verifiedDoctorsCount = doctors.filter((d) => d.status === 'verified').length;
 
+  const nowMs = Date.now();
+  const activeSubscriptions = subscriptions.filter(
+    (s) => s.status === 'active' && Date.parse(s.expiresAt) > nowMs
+  );
+  const pendingPayments = payments.filter((p) => p.status === 'pending');
+  const pendingAdmins = adminMembers.filter((m) => m.status === 'pending');
+  const activeAdmins = adminMembers.filter((m) => m.status === 'active');
+  const revokedAdmins = adminMembers.filter((m) => m.status === 'revoked');
+  const openAdminInvites = adminInvites.filter((inv) => inv.status === 'open');
+
+  const handleCreateAdminOrInvite = async () => {
+    setAdminActionError('');
+    const cleanName = newAdminName.trim();
+    const cleanContact = newAdminContact.trim();
+    if (!cleanName || !cleanContact) {
+      setAdminActionError(
+        locale === 'ar' ? 'أدخل الاسم وبيان التواصل المطلوب.' : 'Enter both name and contact identifier.'
+      );
+      return;
+    }
+
+    setSavingNewAdmin(true);
+    try {
+      if (adminCreateMode === 'email') {
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanContact)) {
+          setAdminActionError(
+            locale === 'ar' ? 'أدخل بريد إلكتروني صحيح (Google Email).' : 'Enter a valid Google email address.'
+          );
+          return;
+        }
+        await createAdminInvite({
+          displayName: cleanName,
+          contactType: 'email',
+          email: cleanContact,
+          roleLabel: newAdminRoleLabel.trim() || undefined,
+          adminUid,
+        });
+        setBusyMsg(
+          locale === 'ar'
+            ? `تم إنشاء اعتماد مسبق للبريد ${cleanContact} — يتفعّل تلقائيًا عند الدخول بحساب Admin.`
+            : `Pre-approved admin invite created for ${cleanContact}.`
+        );
+      } else if (adminCreateMode === 'phone') {
+        if (!/^\+[1-9]\d{7,14}$/.test(cleanContact)) {
+          setAdminActionError(
+            locale === 'ar'
+              ? 'أدخل رقم الهاتف بصيغة دولية مثل +201012345678.'
+              : 'Enter phone number in E.164 format, e.g. +201012345678.'
+          );
+          return;
+        }
+        await createAdminInvite({
+          displayName: cleanName,
+          contactType: 'phone',
+          phone: cleanContact,
+          roleLabel: newAdminRoleLabel.trim() || undefined,
+          adminUid,
+        });
+        setBusyMsg(
+          locale === 'ar'
+            ? `تم إنشاء اعتماد مسبق للرقم ${cleanContact} — يتفعّل تلقائيًا عند الدخول برقم الهاتف.`
+            : `Pre-approved admin invite created for ${cleanContact}.`
+        );
+      } else {
+        if (cleanContact.length < 6) {
+          setAdminActionError(
+            locale === 'ar' ? 'أدخل Firebase UID صحيح.' : 'Enter a valid Firebase UID.'
+          );
+          return;
+        }
+        await createAdminMemberDirectly({
+          uid: cleanContact,
+          displayName: cleanName,
+          roleLabel: newAdminRoleLabel.trim() || undefined,
+          adminUid,
+        });
+        setBusyMsg(
+          locale === 'ar' ? `تم تفعيل صلاحية المسؤول للحساب ${cleanName}.` : `Activated admin access for ${cleanName}.`
+        );
+      }
+
+      setNewAdminName('');
+      setNewAdminContact('');
+      setNewAdminRoleLabel('');
+      await loadAll();
+    } catch (e) {
+      setAdminActionError(
+        e instanceof Error
+          ? e.message
+          : locale === 'ar'
+          ? 'تعذر حفظ المسؤول الجديد.'
+          : 'Failed to save new admin.'
+      );
+    } finally {
+      setSavingNewAdmin(false);
+    }
+  };
+
+  const resetPlanForm = () => {
+    setEditingPlanId(undefined);
+    setPlanNameAr('');
+    setPlanNameEn('');
+    setPlanDescAr('');
+    setPlanDescEn('');
+    setPlanMonths(1);
+    setPlanAmount(250);
+    setPlanCurrency('EGP');
+    setPlanCountry('EG');
+    setPlanActive(true);
+  };
+
+  const loadPlanForEdit = (p: SubscriptionPlan) => {
+    setEditingPlanId(p.id);
+    setPlanNameAr(p.nameAr);
+    setPlanNameEn(p.nameEn);
+    setPlanDescAr(p.descriptionAr || '');
+    setPlanDescEn(p.descriptionEn || '');
+    setPlanMonths(p.durationMonths);
+    setPlanAmount(p.amount);
+    setPlanCurrency(p.currency);
+    setPlanCountry(p.country);
+    setPlanActive(p.isActive);
+  };
+
+  const revenueText =
+    Object.keys(paidRevenueByCurrency).length === 0
+      ? '0'
+      : Object.entries(paidRevenueByCurrency)
+          .map(([cur, amt]) => `${amt.toLocaleString()} ${cur}`)
+          .join(' · ');
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -84,15 +377,21 @@ export function AdminPortal({
           <h1 className="text-2xl font-bold">{t(locale, 'A1_title')}</h1>
           <p className="text-xs text-[var(--mute)]">
             {locale === 'ar'
-              ? 'أرقام مجمّعة بدون أسماء مرضى أو محتوى إكلينيكي (امتثال الخصوصية)'
-              : 'Aggregated de-identified metrics only — zero clinical content visibility'}
+              ? 'أرقام مجمّعة بدون محتوى إكلينيكي للمرضى (امتثال الخصوصية)'
+              : 'Aggregated non-clinical metrics only — zero clinical content visibility'}
           </p>
         </div>
 
-        <div className="inline-flex p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] flex-wrap">
+        <div className="inline-flex p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] flex-wrap gap-0.5">
           {[
             { id: 'business' as const, label: locale === 'ar' ? 'الأعمال والعيادات' : 'Business & Clinics' },
+            { id: 'payments' as const, label: t(locale, 'A2_paymentsTab'), badge: pendingPayments.length },
             { id: 'verify' as const, label: t(locale, 'A2_verifyTab') },
+            {
+              id: 'admins' as const,
+              label: locale === 'ar' ? 'المسؤولون' : 'Admins',
+              badge: pendingAdmins.length,
+            },
             { id: 'config' as const, label: t(locale, 'A2_configTab') },
             { id: 'audit' as const, label: t(locale, 'A2_auditTab') },
           ].map((tb) => (
@@ -100,15 +399,30 @@ export function AdminPortal({
               key={tb.id}
               type="button"
               onClick={() => setTab(tb.id)}
-              className={`px-3.5 py-2 rounded-[8px] text-sm font-medium cursor-pointer whitespace-nowrap ${
+              className={`px-3.5 py-2 rounded-[8px] text-sm font-medium cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                 tab === tb.id ? 'bg-[var(--primary)] text-white' : 'text-[var(--ink-2)]'
               }`}
             >
-              {tb.label}
+              <span>{tb.label}</span>
+              {tb.badge ? (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[11px] font-code tabular-nums ${
+                    tab === tb.id ? 'bg-white/25 text-white' : 'bg-[var(--warm-soft)] text-[var(--warm)]'
+                  }`}
+                >
+                  {tb.badge}
+                </span>
+              ) : null}
             </button>
           ))}
         </div>
       </div>
+
+      {busyMsg && (
+        <div className="px-4 py-2.5 rounded-[12px] bg-[var(--primary-soft)] text-[var(--primary)] text-sm font-medium">
+          {busyMsg}
+        </div>
+      )}
 
       {loading ? (
         <Card className="py-10 text-center text-[var(--mute)]">{t(locale, 'loading')}</Card>
@@ -132,13 +446,15 @@ export function AdminPortal({
                 </Card>
                 <Card>
                   <div className="text-xs text-[var(--mute)]">
-                    {locale === 'ar' ? 'مستخدمون نشطون' : 'Active Tracked Users'}
+                    {locale === 'ar' ? 'اشتراكات مرضى نشطة' : 'Active Patient Plans'}
                   </div>
-                  <div className="text-2xl font-bold tabular-nums mt-1">{totalUsers}</div>
+                  <div className="text-2xl font-bold tabular-nums mt-1">{activeSubscriptions.length}</div>
                 </Card>
                 <Card>
-                  <div className="text-xs text-[var(--mute)]">MRR (USD)</div>
-                  <div className="text-2xl font-bold tabular-nums mt-1">${totalMrr}</div>
+                  <div className="text-xs text-[var(--mute)]">
+                    {locale === 'ar' ? 'أطباء الباقة المجانية (>١٠)' : 'Free-Tier Doctors (>10)'}
+                  </div>
+                  <div className="text-2xl font-bold tabular-nums mt-1">{freeTierDoctorsCount}</div>
                 </Card>
               </div>
 
@@ -211,7 +527,876 @@ export function AdminPortal({
                     </tbody>
                   </table>
                 </div>
+                <div className="text-xs text-[var(--mute)] pt-2 border-t border-[var(--line)] flex items-center justify-between">
+                  <span>{locale === 'ar' ? 'إجمالي مستخدمي العيادات' : 'Total clinic tracked users'}: {totalUsers}</span>
+                  <span className="font-code">Clinic MRR: ${totalMrr}</span>
+                </div>
               </Card>
+            </div>
+          )}
+
+          {/* A3 Payments & Subscription Plans Management */}
+          {tab === 'payments' && (
+            <div className="space-y-6">
+              {/* Billing Policy Summary Banner */}
+              <Card className="border-[var(--primary)]/30 bg-[var(--primary-soft)]/35">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="font-bold text-sm flex items-center gap-2">
+                      <CreditCard className="w-4 h-4 text-[var(--primary)]" strokeWidth={1.85} />
+                      <span>
+                        {locale === 'ar'
+                          ? 'دورة الاشتراك: تسجيل الدخول ← فترة تجريبية مجانية ← اشتراك إلزامي للمريض · الطبيب (>١٠ مرضى) مجانًا'
+                          : 'Payment Cycle: Login -> Admin Trial Period -> Mandated Patient Subscription · Doctor (>10 Patients) Free'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--ink-2)]">
+                      {locale === 'ar'
+                        ? 'يحدد الأدمن مدة التجربة المجانية بالأيام لكل دولة قبل إلزام المريض بالاشتراك الشهري أو متعدد الشهور. الطبيب المرتبط بأكثر من ١٠ مرضى يستخدم التطبيق مجانًا بالكامل.'
+                        : 'Admin controls both the free trial length (in days) from account creation and monthly/multi-month patient plans. Doctors with >10 active linked patients use the app free.'}
+                    </p>
+                  </div>
+                </div>
+              </Card>
+
+              {/* Trial Duration Settings by Country */}
+              <Card className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-[var(--primary)]" strokeWidth={1.85} />
+                    <span>
+                      {locale === 'ar'
+                        ? 'مدة الفترة التجريبية المجانية قبل إلزام الاشتراك (٠ - ٩٠ يوم)'
+                        : 'Free Trial Duration Before Subscription Mandate (0–90 Days)'}
+                    </span>
+                  </h3>
+                  <span className="text-xs text-[var(--mute)]">
+                    {locale === 'ar'
+                      ? 'تبدأ تلقائيًا من تاريخ تسجيل المريض لأول مرة'
+                      : 'Starts automatically from patient first sign-in timestamp'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {configs.map((cfg) => (
+                    <div
+                      key={cfg.country}
+                      className="p-3.5 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] flex items-center justify-between gap-3"
+                    >
+                      <div>
+                        <div className="font-bold text-sm font-code">{cfg.country}</div>
+                        <div className="text-[11px] text-[var(--mute)]">
+                          {locale === 'ar' ? 'أيام التجربة المجانية' : 'Trial days'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          max={90}
+                          value={trialDrafts[cfg.country] ?? DEFAULT_TRIAL_DAYS}
+                          onChange={(e) =>
+                            setTrialDrafts((prev) => ({
+                              ...prev,
+                              [cfg.country]: Math.min(90, Math.max(0, Number(e.target.value) || 0)),
+                            }))
+                          }
+                          className="w-20 min-h-[38px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-sm font-code tabular-nums"
+                        />
+                        <Button
+                          variant="secondary"
+                          className="min-h-[38px] px-3 text-xs"
+                          disabled={savingTrialCountry === cfg.country}
+                          onClick={async () => {
+                            setSavingTrialCountry(cfg.country);
+                            try {
+                              await upsertPlatformConfig(
+                                { ...cfg, trialDays: trialDrafts[cfg.country] ?? DEFAULT_TRIAL_DAYS },
+                                adminUid
+                              );
+                              setBusyMsg(
+                                locale === 'ar'
+                                  ? `تم تحديث مدة التجربة (${cfg.country}: ${trialDrafts[cfg.country]} يوم)`
+                                  : `Updated ${cfg.country} trial to ${trialDrafts[cfg.country]} days`
+                              );
+                              await loadAll();
+                            } finally {
+                              setSavingTrialCountry(null);
+                            }
+                          }}
+                        >
+                          {t(locale, 'save')}
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+
+              {/* Billing KPI Row */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <Card>
+                  <div className="text-xs text-[var(--mute)]">
+                    {locale === 'ar' ? 'إيرادات المرضى المحصّلة' : 'Collected Revenue'}
+                  </div>
+                  <div className="text-lg font-bold tabular-nums mt-1 font-code">{revenueText}</div>
+                </Card>
+                <Card>
+                  <div className="text-xs text-[var(--mute)]">
+                    {locale === 'ar' ? 'اشتراكات مرضى نشطة' : 'Active Patient Plans'}
+                  </div>
+                  <div className="text-2xl font-bold tabular-nums mt-1">{activeSubscriptions.length}</div>
+                </Card>
+                <Card>
+                  <div className="text-xs text-[var(--mute)]">
+                    {locale === 'ar' ? 'طلبات دفع بانتظار الاعتماد' : 'Pending Approvals'}
+                  </div>
+                  <div className="text-2xl font-bold tabular-nums mt-1 text-[var(--warm)]">
+                    {pendingPayments.length}
+                  </div>
+                </Card>
+                <Card>
+                  <div className="text-xs text-[var(--mute)]">
+                    {locale === 'ar' ? 'أطباء مجانًا (>١٠ مرضى)' : 'Free Doctors (>10 Patients)'}
+                  </div>
+                  <div className="text-2xl font-bold tabular-nums mt-1 text-[var(--safe)]">
+                    {freeTierDoctorsCount}
+                  </div>
+                </Card>
+              </div>
+
+              {/* Section 1: Plan & Pricing Builder */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <Card className="lg:col-span-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold flex items-center gap-2">
+                      <Plus className="w-4 h-4 text-[var(--primary)]" strokeWidth={2} />
+                      <span>
+                        {editingPlanId
+                          ? locale === 'ar'
+                            ? 'تعديل الباقة'
+                            : 'Edit Plan'
+                          : locale === 'ar'
+                          ? 'إنشاء باقة اشتراك للمريض'
+                          : 'Create Patient Plan'}
+                      </span>
+                    </h3>
+                    {editingPlanId && (
+                      <button
+                        type="button"
+                        onClick={resetPlanForm}
+                        className="text-xs text-[var(--mute)] underline cursor-pointer"
+                      >
+                        {t(locale, 'cancel')}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Quick duration presets */}
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-[var(--ink-2)]">
+                      {locale === 'ar' ? 'المدة بالشهور (شهري أو عدة شهور)' : 'Duration in Months (Monthly or Multi-Month)'}
+                    </label>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {[1, 3, 6, 12].map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setPlanMonths(m)}
+                          className={`px-3 py-1.5 rounded-[10px] border text-xs font-semibold cursor-pointer tabular-nums ${
+                            planMonths === m
+                              ? 'bg-[var(--primary)] text-white border-[var(--primary)]'
+                              : 'border-[var(--line)] bg-[var(--bg)] text-[var(--ink-2)]'
+                          }`}
+                        >
+                          {m === 1
+                            ? locale === 'ar'
+                              ? 'شهري (١)'
+                              : '1 mo'
+                            : locale === 'ar'
+                            ? `${m} شهور`
+                            : `${m} mos`}
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min={1}
+                        max={60}
+                        value={planMonths}
+                        onChange={(e) => setPlanMonths(Math.min(60, Math.max(1, Number(e.target.value) || 1)))}
+                        className="w-20 min-h-[36px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm font-code tabular-nums"
+                        aria-label="Custom duration in months"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-[var(--mute)] mb-1">
+                        {locale === 'ar' ? 'الاسم بالعربي' : 'Arabic Name'}
+                      </label>
+                      <input
+                        type="text"
+                        value={planNameAr}
+                        onChange={(e) => setPlanNameAr(e.target.value)}
+                        placeholder={planMonths === 1 ? 'الباقة الشهرية' : `باقة ${planMonths} شهور`}
+                        className="w-full min-h-[42px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[var(--mute)] mb-1">
+                        {locale === 'ar' ? 'الاسم بالإنجليزية' : 'English Name'}
+                      </label>
+                      <input
+                        type="text"
+                        value={planNameEn}
+                        onChange={(e) => setPlanNameEn(e.target.value)}
+                        placeholder={planMonths === 1 ? 'Monthly Plan' : `${planMonths}-Month Plan`}
+                        className="w-full min-h-[42px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-xs text-[var(--mute)] mb-1">
+                        {locale === 'ar' ? 'مبلغ الاشتراك' : 'Amount'}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1000000}
+                        step="1"
+                        value={planAmount}
+                        onChange={(e) => setPlanAmount(Math.max(0, Number(e.target.value) || 0))}
+                        className="w-full min-h-[42px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm font-code tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[var(--mute)] mb-1">
+                        {locale === 'ar' ? 'العملة' : 'Currency'}
+                      </label>
+                      <select
+                        value={planCurrency}
+                        onChange={(e) => setPlanCurrency(e.target.value as CurrencyCode)}
+                        className="w-full min-h-[42px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+                      >
+                        <option value="EGP">EGP</option>
+                        <option value="AED">AED</option>
+                        <option value="SAR">SAR</option>
+                        <option value="USD">USD</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[var(--mute)] mb-1">
+                        {locale === 'ar' ? 'الدولة' : 'Country'}
+                      </label>
+                      <select
+                        value={planCountry}
+                        onChange={(e) => setPlanCountry(e.target.value as PlanCountryScope)}
+                        className="w-full min-h-[42px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+                      >
+                        <option value="EG">EG</option>
+                        <option value="AE">AE</option>
+                        <option value="SA">SA</option>
+                        <option value="ALL">ALL</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      value={planDescAr}
+                      onChange={(e) => setPlanDescAr(e.target.value)}
+                      placeholder={locale === 'ar' ? 'وصف مختصر بالعربي (اختياري)' : 'Arabic note (optional)'}
+                      className="w-full min-h-[40px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={planDescEn}
+                      onChange={(e) => setPlanDescEn(e.target.value)}
+                      placeholder={locale === 'ar' ? 'وصف مختصر بالإنجليزية (اختياري)' : 'English note (optional)'}
+                      className="w-full min-h-[40px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-xs"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs text-[var(--mute)] pt-1">
+                    <label className="flex items-center gap-2 cursor-pointer text-[var(--ink-2)]">
+                      <input
+                        type="checkbox"
+                        checked={planActive}
+                        onChange={(e) => setPlanActive(e.target.checked)}
+                      />
+                      <span>{locale === 'ar' ? 'الباقة متاحة للمرضى' : 'Visible & active for patients'}</span>
+                    </label>
+                    <span className="font-code tabular-nums">
+                      ≈ {(planAmount / Math.max(1, planMonths)).toFixed(1)} {planCurrency}/mo
+                    </span>
+                  </div>
+
+                  <Button
+                    variant="primary"
+                    className="w-full"
+                    disabled={savingPlan}
+                    onClick={async () => {
+                      setSavingPlan(true);
+                      try {
+                        await upsertSubscriptionPlan(
+                          {
+                            id: editingPlanId,
+                            nameAr:
+                              planNameAr.trim() ||
+                              (planMonths === 1 ? 'الباقة الشهرية' : `باقة ${planMonths} شهور`),
+                            nameEn:
+                              planNameEn.trim() ||
+                              (planMonths === 1 ? 'Monthly Plan' : `${planMonths}-Month Plan`),
+                            descriptionAr: planDescAr,
+                            descriptionEn: planDescEn,
+                            durationMonths: planMonths,
+                            amount: planAmount,
+                            currency: planCurrency,
+                            country: planCountry,
+                            isActive: planActive,
+                          },
+                          adminUid
+                        );
+                        resetPlanForm();
+                        setBusyMsg(locale === 'ar' ? 'تم حفظ باقة الاشتراك' : 'Subscription plan saved');
+                        await loadAll();
+                      } finally {
+                        setSavingPlan(false);
+                      }
+                    }}
+                  >
+                    {savingPlan
+                      ? t(locale, 'loading')
+                      : editingPlanId
+                      ? locale === 'ar'
+                        ? 'حفظ التعديلات'
+                        : 'Update Plan'
+                      : locale === 'ar'
+                      ? 'إضافة الباقة'
+                      : 'Publish Plan'}
+                  </Button>
+                </Card>
+
+                {/* Active & Archived Plans List */}
+                <Card className="lg:col-span-7 space-y-4">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <h3 className="font-semibold">
+                      {locale === 'ar' ? 'باقات اشتراك المرضى المُعلنة' : 'Configured Patient Plans'}
+                    </h3>
+                    {plans.length === 0 && (
+                      <Button
+                        variant="secondary"
+                        className="min-h-[38px] text-xs"
+                        onClick={async () => {
+                          await seedStarterSubscriptionPlans(adminUid);
+                          setBusyMsg(locale === 'ar' ? 'تمت إضافة الباقات الافتراضية' : 'Starter plans seeded');
+                          await loadAll();
+                        }}
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-[var(--primary)]" />
+                        <span>{locale === 'ar' ? 'إضافة باقات مقترحة' : 'Seed Starter Plans'}</span>
+                      </Button>
+                    )}
+                  </div>
+
+                  {plans.length === 0 ? (
+                    <p className="text-sm text-[var(--mute)] py-6 text-center">
+                      {locale === 'ar'
+                        ? 'لا توجد باقات بعد. أضف باقة شهرية أو لعدد شهور محدد من النموذج.'
+                        : 'No plans configured yet. Add a monthly or multi-month plan using the builder.'}
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[var(--line)]">
+                      {plans.map((p) => {
+                        const perMonth = (p.amount / Math.max(1, p.durationMonths)).toFixed(1);
+                        return (
+                          <div key={p.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                            <div className="space-y-0.5">
+                              <div className="font-semibold text-sm flex items-center gap-2 flex-wrap">
+                                <span>{locale === 'ar' ? p.nameAr : p.nameEn}</span>
+                                <span className="text-xs font-normal text-[var(--mute)]">
+                                  ({p.durationMonths}{' '}
+                                  {locale === 'ar' ? (p.durationMonths === 1 ? 'شهر' : 'شهور') : 'mo'}) ·{' '}
+                                  {p.country}
+                                </span>
+                              </div>
+                              <div className="text-xs text-[var(--ink-2)] font-code tabular-nums">
+                                {p.amount.toLocaleString()} {p.currency}{' '}
+                                <span className="text-[var(--mute)]">
+                                  (≈ {perMonth} {p.currency}/mo)
+                                </span>
+                                {p.isActive ? '' : locale === 'ar' ? ' · متوقفة' : ' · Paused'}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => loadPlanForEdit(p)}
+                                className="px-2.5 py-1.5 rounded-[8px] border border-[var(--line)] text-xs cursor-pointer hover:bg-[var(--bg)]"
+                              >
+                                {locale === 'ar' ? 'تعديل' : 'Edit'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await toggleSubscriptionPlan(p.id, !p.isActive, adminUid);
+                                  await loadAll();
+                                }}
+                                title={p.isActive ? 'Pause' : 'Activate'}
+                                className="p-2 rounded-[8px] border border-[var(--line)] cursor-pointer hover:bg-[var(--bg)]"
+                              >
+                                {p.isActive ? (
+                                  <Pause className="w-3.5 h-3.5 text-[var(--warm)]" />
+                                ) : (
+                                  <Play className="w-3.5 h-3.5 text-[var(--safe)]" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await deleteSubscriptionPlan(p.id, adminUid);
+                                  await loadAll();
+                                }}
+                                title="Delete"
+                                className="p-2 rounded-[8px] border border-[var(--line)] cursor-pointer hover:bg-[var(--danger)]/10 text-[var(--danger)]"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </Card>
+              </div>
+
+              {/* Section 2: Doctor Free-Tier Eligibility Monitor (>10 linked patients) */}
+              <Card className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold flex items-center gap-2">
+                    <Users className="w-5 h-5 text-[var(--safe)]" strokeWidth={1.75} />
+                    <span>
+                      {locale === 'ar'
+                        ? 'أهلية الأطباء للاستخدام المجاني (> ١٠ مرضى مرتبطين)'
+                        : 'Doctor Free-Tier Eligibility (> 10 Active Linked Patients)'}
+                    </span>
+                  </h3>
+                  <span className="text-xs text-[var(--mute)]">
+                    {locale === 'ar'
+                      ? 'لا يتحمل الطبيب أي رسوم اشتراك مريض أبدًا'
+                      : 'Doctors never pay patient subscription plans'}
+                  </span>
+                </div>
+
+                {doctorLinkCounts.size === 0 ? (
+                  <p className="text-sm text-[var(--mute)]">
+                    {locale === 'ar' ? 'لا يوجد أطباء أو روابط نشطة حتى الآن.' : 'No registered doctors or links yet.'}
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-start border-collapse text-sm">
+                      <thead>
+                        <tr className="border-b border-[var(--line)] text-xs text-[var(--mute)]">
+                          <th className="py-2.5 px-3 text-start">{locale === 'ar' ? 'الطبيب' : 'Doctor'}</th>
+                          <th className="py-2.5 px-3 text-start">{locale === 'ar' ? 'العيادة / الترخيص' : 'Clinic / License'}</th>
+                          <th className="py-2.5 px-3 text-start">{locale === 'ar' ? 'المرضى المرتبطون' : 'Active Patients'}</th>
+                          <th className="py-2.5 px-3 text-start">{locale === 'ar' ? 'وضع الحساب' : 'Billing Tier'}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--line)]">
+                        {Array.from(doctorLinkCounts.entries()).map(([docUid, info]) => {
+                          const docProfile = doctors.find((d) => d.uid === docUid);
+                          const isFreeUnlocked = info.active > 10;
+                          return (
+                            <tr key={docUid}>
+                              <td className="py-3 px-3 font-medium">د. {docProfile?.displayName || info.name}</td>
+                              <td className="py-3 px-3 text-xs text-[var(--mute)]">
+                                {docProfile
+                                  ? `${docProfile.clinicName} · ${docProfile.licenseNo}`
+                                  : docUid.slice(0, 12)}
+                              </td>
+                              <td className="py-3 px-3 font-code tabular-nums">
+                                <span className="font-bold">{info.active}</span>
+                                <span className="text-xs text-[var(--mute)]"> / 11+</span>
+                              </td>
+                              <td className="py-3 px-3">
+                                {isFreeUnlocked ? (
+                                  <span className="text-xs font-semibold text-[var(--safe)]">
+                                    {locale === 'ar'
+                                      ? 'مجاني بالكامل (تجاوز ١٠ مرضى)'
+                                      : 'Free Tier Active (>10 patients)'}
+                                  </span>
+                                ) : (
+                                  <span className="text-xs text-[var(--ink-2)]">
+                                    {locale === 'ar'
+                                      ? `متبقي ${11 - info.active} للباقة المجانية`
+                                      : `${11 - info.active} more for free tier (patient-pays)`}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+
+              {/* Section 3: Pending Patient Payment Approvals + Manual Grant */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <Card className="lg:col-span-7 space-y-3">
+                  <h3 className="font-semibold">
+                    {locale === 'ar'
+                      ? `طلبات دفع المرضى المعلقة (${pendingPayments.length})`
+                      : `Pending Patient Payment Requests (${pendingPayments.length})`}
+                  </h3>
+                  {pendingPayments.length === 0 ? (
+                    <p className="text-sm text-[var(--mute)] py-4">
+                      {locale === 'ar' ? 'لا توجد طلبات دفع بانتظار المراجعة.' : 'No pending patient payment requests.'}
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[var(--line)]">
+                      {pendingPayments.map((pay) => (
+                        <div key={pay.id} className="py-3.5 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="font-semibold text-sm">{pay.patientName}</div>
+                              <div className="text-xs text-[var(--mute)]">
+                                {pay.planName} · {pay.durationMonths}mo ·{' '}
+                                <span className="font-code font-semibold text-[var(--ink)]">
+                                  {pay.amount} {pay.currency}
+                                </span>{' '}
+                                · {pay.method}
+                                {pay.referenceCode ? ` · ref: ${pay.referenceCode}` : ''}
+                              </div>
+                            </div>
+                            <span className="font-code text-xs text-[var(--mute)]">{pay.patientUid.slice(0, 10)}</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={reviewNotes[pay.id] || ''}
+                              onChange={(e) => setReviewNotes((prev) => ({ ...prev, [pay.id]: e.target.value }))}
+                              placeholder={locale === 'ar' ? 'ملاحظة الأدمن (اختياري)…' : 'Admin note (optional)…'}
+                              className="flex-1 min-w-[160px] min-h-[38px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-xs"
+                            />
+                            <Button
+                              variant="primary"
+                              className="min-h-[38px] px-3 text-xs"
+                              onClick={async () => {
+                                await reviewPaymentAndActivateSubscription({
+                                  payment: pay,
+                                  decision: 'paid',
+                                  adminUid,
+                                  note: reviewNotes[pay.id],
+                                });
+                                setBusyMsg(
+                                  locale === 'ar' ? 'تم تأكيد الدفع وتفعيل الاشتراك' : 'Payment approved & subscription active'
+                                );
+                                await loadAll();
+                              }}
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>{locale === 'ar' ? 'تأكيد وتفعيل' : 'Approve & Activate'}</span>
+                            </Button>
+                            <Button
+                              variant="danger"
+                              className="min-h-[38px] px-3 text-xs"
+                              onClick={async () => {
+                                await reviewPaymentAndActivateSubscription({
+                                  payment: pay,
+                                  decision: 'rejected',
+                                  adminUid,
+                                  note: reviewNotes[pay.id] || 'Rejected by admin',
+                                });
+                                setBusyMsg(locale === 'ar' ? 'تم رفض الطلب' : 'Payment request rejected');
+                                await loadAll();
+                              }}
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>{locale === 'ar' ? 'رفض' : 'Reject'}</span>
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+
+                {/* Manual / Custom Subscription Grant */}
+                <Card className="lg:col-span-5 space-y-3">
+                  <h3 className="font-semibold">
+                    {locale === 'ar' ? 'تفعيل / تحصيل يدوي لاشتراك مريض' : 'Record Patient Payment & Grant Plan'}
+                  </h3>
+                  <div className="space-y-2.5 text-sm">
+                    <input
+                      type="text"
+                      value={assignPatientUid}
+                      onChange={(e) => setAssignPatientUid(e.target.value)}
+                      placeholder={locale === 'ar' ? 'معرّف المريض (Patient UID)' : 'Patient UID'}
+                      className="w-full min-h-[40px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] font-code text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={assignPatientName}
+                      onChange={(e) => setAssignPatientName(e.target.value)}
+                      placeholder={locale === 'ar' ? 'الاسم الأول للمريض' : 'Patient display name'}
+                      className="w-full min-h-[40px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+                    />
+                    <select
+                      value={assignSelectedPlanId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setAssignSelectedPlanId(val);
+                        const found = plans.find((p) => p.id === val);
+                        if (found) {
+                          setAssignMonths(found.durationMonths);
+                          setAssignAmount(found.amount);
+                          setAssignCurrency(found.currency);
+                        }
+                      }}
+                      className="w-full min-h-[40px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+                    >
+                      <option value="custom">
+                        {locale === 'ar' ? 'مبلغ وشهور مخصصة من الأدمن' : 'Custom Admin Months & Amount'}
+                      </option>
+                      {plans.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {locale === 'ar' ? p.nameAr : p.nameEn} ({p.durationMonths}mo · {p.amount} {p.currency})
+                        </option>
+                      ))}
+                    </select>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[11px] text-[var(--mute)] mb-1">
+                          {locale === 'ar' ? 'شهور' : 'Months'}
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={60}
+                          value={assignMonths}
+                          onChange={(e) => setAssignMonths(Math.min(60, Math.max(1, Number(e.target.value) || 1)))}
+                          className="w-full min-h-[38px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] font-code text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-[var(--mute)] mb-1">
+                          {locale === 'ar' ? 'المبلغ' : 'Amount'}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={1000000}
+                          value={assignAmount}
+                          onChange={(e) => setAssignAmount(Math.max(0, Number(e.target.value) || 0))}
+                          className="w-full min-h-[38px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] font-code text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-[var(--mute)] mb-1">
+                          {locale === 'ar' ? 'العملة' : 'Currency'}
+                        </label>
+                        <select
+                          value={assignCurrency}
+                          onChange={(e) => setAssignCurrency(e.target.value as CurrencyCode)}
+                          className="w-full min-h-[38px] px-2 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+                        >
+                          <option value="EGP">EGP</option>
+                          <option value="AED">AED</option>
+                          <option value="SAR">SAR</option>
+                          <option value="USD">USD</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={assignMethod}
+                        onChange={(e) => setAssignMethod(e.target.value as PaymentMethod)}
+                        className="w-full min-h-[38px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-xs"
+                      >
+                        <option value="admin_manual">{locale === 'ar' ? 'تحصيل إداري' : 'Admin Manual'}</option>
+                        <option value="instapay">InstaPay</option>
+                        <option value="bank_transfer">{locale === 'ar' ? 'تحويل بنكي' : 'Bank Transfer'}</option>
+                        <option value="cash">{locale === 'ar' ? 'نقدي بالعيادة' : 'Cash'}</option>
+                        <option value="card">{locale === 'ar' ? 'بطاقة' : 'Card'}</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={assignNote}
+                        onChange={(e) => setAssignNote(e.target.value)}
+                        placeholder={locale === 'ar' ? 'ملاحظة / مرجع' : 'Note / Receipt'}
+                        className="w-full min-h-[38px] px-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-xs"
+                      />
+                    </div>
+                    <Button
+                      variant="primary"
+                      className="w-full"
+                      disabled={savingAssign || !assignPatientUid.trim()}
+                      onClick={async () => {
+                        setSavingAssign(true);
+                        try {
+                          const matchedPlan = plans.find((p) => p.id === assignSelectedPlanId);
+                          await adminAssignPatientSubscription({
+                            patientUid: assignPatientUid.trim(),
+                            patientName: assignPatientName.trim() || assignPatientUid.trim().slice(0, 12),
+                            planId: matchedPlan ? matchedPlan.id : `custom_${assignMonths}mo`,
+                            planName: matchedPlan
+                              ? `${matchedPlan.nameAr} / ${matchedPlan.nameEn}`
+                              : `${assignMonths} Month Custom Plan`,
+                            durationMonths: assignMonths,
+                            amount: assignAmount,
+                            currency: assignCurrency,
+                            method: assignMethod,
+                            status: 'active',
+                            note: assignNote,
+                            adminUid,
+                          });
+                          setAssignPatientUid('');
+                          setAssignPatientName('');
+                          setAssignNote('');
+                          setBusyMsg(locale === 'ar' ? 'تم تسجيل الدفع وتفعيل اشتراك المريض' : 'Patient subscription activated');
+                          await loadAll();
+                        } finally {
+                          setSavingAssign(false);
+                        }
+                      }}
+                    >
+                      {savingAssign
+                        ? t(locale, 'loading')
+                        : locale === 'ar'
+                        ? 'تسجيل الدفع وتفعيل الاشتراك'
+                        : 'Record Payment & Activate'}
+                    </Button>
+                  </div>
+                </Card>
+              </div>
+
+              {/* Section 4: Active Subscriptions & Payment History Ledger */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <Card className="space-y-3">
+                  <h3 className="font-semibold">
+                    {locale === 'ar' ? 'اشتراكات المرضى' : 'Patient Subscriptions'}
+                  </h3>
+                  {subscriptions.length === 0 ? (
+                    <p className="text-sm text-[var(--mute)]">
+                      {locale === 'ar' ? 'لا توجد اشتراكات مسجلة بعد.' : 'No patient subscriptions yet.'}
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[var(--line)] text-sm">
+                      {subscriptions.map((sub) => (
+                        <div key={sub.subjectUid} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <div className="font-semibold">{sub.patientName}</div>
+                            <div className="text-xs text-[var(--mute)] font-code tabular-nums">
+                              {sub.planName} · {sub.amountPaid} {sub.currency} · exp{' '}
+                              {new Date(sub.expiresAt).toLocaleDateString()}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`text-xs font-semibold ${
+                                sub.status === 'active' ? 'text-[var(--safe)]' : 'text-[var(--mute)]'
+                              }`}
+                            >
+                              {sub.status}
+                            </span>
+                            {sub.status === 'active' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await adminAssignPatientSubscription({
+                                    patientUid: sub.subjectUid,
+                                    patientName: sub.patientName,
+                                    planId: sub.planId,
+                                    planName: sub.planName,
+                                    durationMonths: sub.durationMonths,
+                                    amount: sub.amountPaid,
+                                    currency: sub.currency,
+                                    method: 'admin_manual',
+                                    status: 'cancelled',
+                                    adminUid,
+                                  });
+                                  await loadAll();
+                                }}
+                                className="px-2.5 py-1 rounded-[8px] border border-[var(--line)] text-xs text-[var(--danger)] cursor-pointer"
+                              >
+                                {locale === 'ar' ? 'إلغاء' : 'Cancel'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+
+                <Card className="space-y-3">
+                  <h3 className="font-semibold">
+                    {locale === 'ar' ? 'سجل المدفوعات' : 'Payment Ledger'}
+                  </h3>
+                  {payments.length === 0 ? (
+                    <p className="text-sm text-[var(--mute)]">
+                      {locale === 'ar' ? 'لا توجد معاملات دفع مسجلة.' : 'No payment records yet.'}
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[var(--line)] text-sm">
+                      {payments.slice(0, 25).map((pay) => (
+                        <div key={pay.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="font-medium">
+                              {pay.patientName} ·{' '}
+                              <span className="font-code font-semibold">
+                                {pay.amount} {pay.currency}
+                              </span>
+                            </div>
+                            <div className="text-xs text-[var(--mute)]">
+                              {pay.durationMonths}mo · {pay.method}
+                              {pay.referenceCode ? ` · ${pay.referenceCode}` : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`text-xs font-code font-semibold ${
+                                pay.status === 'paid'
+                                  ? 'text-[var(--safe)]'
+                                  : pay.status === 'pending'
+                                  ? 'text-[var(--warm)]'
+                                  : 'text-[var(--danger)]'
+                              }`}
+                            >
+                              {pay.status}
+                            </span>
+                            {pay.status === 'paid' && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await reviewPaymentAndActivateSubscription({
+                                    payment: pay,
+                                    decision: 'refunded',
+                                    adminUid,
+                                    note: 'Refunded by admin',
+                                  });
+                                  await loadAll();
+                                }}
+                                title={locale === 'ar' ? 'استرداد' : 'Refund'}
+                                className="p-1.5 rounded-[8px] border border-[var(--line)] text-xs cursor-pointer hover:bg-[var(--bg)]"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5 text-[var(--mute)]" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+              </div>
             </div>
           )}
 
@@ -228,50 +1413,432 @@ export function AdminPortal({
                 </p>
               ) : (
                 <div className="divide-y divide-[var(--line)]">
-                  {doctors.map((d) => (
-                    <div key={d.uid} className="py-3.5 flex flex-wrap items-center justify-between gap-4">
-                      <div>
-                        <div className="font-semibold">د. {d.displayName}</div>
-                        <div className="text-xs text-[var(--mute)]">
-                          {d.clinicName} · <span className="font-code">{d.licenseNo}</span> ({d.authority}) · {d.country}
+                  {doctors.map((d) => {
+                    const activeCount = doctorLinkCounts.get(d.uid)?.active || 0;
+                    return (
+                      <div key={d.uid} className="py-3.5 flex flex-wrap items-center justify-between gap-4">
+                        <div>
+                          <div className="font-semibold">د. {d.displayName}</div>
+                          <div className="text-xs text-[var(--mute)]">
+                            {d.clinicName} · <span className="font-code">{d.licenseNo}</span> ({d.authority}) · {d.country} ·{' '}
+                            <span className={activeCount > 10 ? 'text-[var(--safe)] font-semibold' : ''}>
+                              {activeCount} {locale === 'ar' ? 'مرضى مرتبطين' : 'linked patients'}
+                              {activeCount > 10 ? (locale === 'ar' ? ' (مجاني)' : ' (Free Tier)') : ''}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-[var(--bg)] border border-[var(--line)]">
+                            {d.status}
+                          </span>
+                          {d.status !== 'verified' && (
+                            <Button
+                              variant="primary"
+                              className="min-h-[40px] px-3 text-sm"
+                              onClick={async () => {
+                                await verifyOrRejectDoctor(d.uid, adminUid, true);
+                                await loadAll();
+                              }}
+                            >
+                              <Check className="w-4 h-4" strokeWidth={1.75} />
+                              <span>{locale === 'ar' ? 'اعتماد' : 'Verify'}</span>
+                            </Button>
+                          )}
+                          {d.status === 'pending' && (
+                            <Button
+                              variant="danger"
+                              className="min-h-[40px] px-3 text-sm"
+                              onClick={async () => {
+                                await verifyOrRejectDoctor(d.uid, adminUid, false, 'License mismatch');
+                                await loadAll();
+                              }}
+                            >
+                              <X className="w-4 h-4" strokeWidth={1.75} />
+                              <span>{locale === 'ar' ? 'رفض' : 'Reject'}</span>
+                            </Button>
+                          )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-[var(--bg)] border border-[var(--line)]">
-                          {d.status}
-                        </span>
-                        {d.status !== 'verified' && (
+                    );
+                  })}
+                </div>
+              )}
+            </Card>
+          )}
+
+          {/* A4 Admin Team Creation, Invites & Access Approvals */}
+          {tab === 'admins' && (
+            <div className="space-y-6">
+              {/* Pending Admin Access Requests */}
+              <Card className="space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <h3 className="font-semibold flex items-center gap-2">
+                    <UserCheck className="w-5 h-5 text-[var(--warm)]" strokeWidth={1.75} />
+                    <span>
+                      {locale === 'ar'
+                        ? `طلبات صلاحية الأدمن المعلّقة (${pendingAdmins.length})`
+                        : `Pending Admin Access Requests (${pendingAdmins.length})`}
+                    </span>
+                  </h3>
+                  <span className="text-xs text-[var(--mute)]">
+                    {locale === 'ar'
+                      ? 'أي شخص يسجّل دخول كـ Admin بدون اعتماد مسبق يظهر هنا للموافقة'
+                      : 'Users requesting Admin access without pre-approval appear here'}
+                  </span>
+                </div>
+
+                {pendingAdmins.length === 0 ? (
+                  <p className="text-sm text-[var(--mute)]">
+                    {locale === 'ar'
+                      ? 'لا توجد طلبات أدمن معلّقة حاليًا.'
+                      : 'No pending admin requests at the moment.'}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--line)]">
+                    {pendingAdmins.map((req) => (
+                      <div key={req.uid} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                        <div className="space-y-0.5">
+                          <div className="font-semibold flex items-center gap-2 flex-wrap">
+                            <span>{req.displayName}</span>
+                            {req.roleLabel && (
+                              <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--primary-soft)] text-[var(--primary)]">
+                                {req.roleLabel}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[var(--mute)] font-code" dir="ltr">
+                            {req.email || req.phone || req.uid} · UID: {req.uid.slice(0, 12)}...
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
                           <Button
                             variant="primary"
-                            className="min-h-[40px] px-3 text-sm"
+                            className="min-h-[40px] px-3.5 text-sm"
                             onClick={async () => {
-                              await verifyOrRejectDoctor(d.uid, adminUid, true);
+                              await reviewAdminMember({
+                                targetUid: req.uid,
+                                status: 'active',
+                                adminUid,
+                              });
+                              setBusyMsg(
+                                locale === 'ar'
+                                  ? `تم اعتماد ${req.displayName} كمسؤول للنظام.`
+                                  : `Approved ${req.displayName} as Admin.`
+                              );
                               await loadAll();
                             }}
                           >
                             <Check className="w-4 h-4" strokeWidth={1.75} />
-                            <span>{locale === 'ar' ? 'اعتماد' : 'Verify'}</span>
+                            <span>{locale === 'ar' ? 'اعتماد كـ Admin' : 'Approve Admin'}</span>
                           </Button>
-                        )}
-                        {d.status === 'pending' && (
                           <Button
                             variant="danger"
-                            className="min-h-[40px] px-3 text-sm"
+                            className="min-h-[40px] px-3.5 text-sm"
                             onClick={async () => {
-                              await verifyOrRejectDoctor(d.uid, adminUid, false, 'License mismatch');
+                              await reviewAdminMember({
+                                targetUid: req.uid,
+                                status: 'revoked',
+                                adminUid,
+                              });
+                              setBusyMsg(
+                                locale === 'ar'
+                                  ? `تم رفض طلب ${req.displayName}.`
+                                  : `Rejected request from ${req.displayName}.`
+                              );
                               await loadAll();
                             }}
                           >
                             <X className="w-4 h-4" strokeWidth={1.75} />
                             <span>{locale === 'ar' ? 'رفض' : 'Reject'}</span>
                           </Button>
-                        )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+
+              {/* Create / Pre-Approve New Admin */}
+              <Card className="space-y-4">
+                <div className="space-y-1">
+                  <h3 className="font-semibold flex items-center gap-2">
+                    <UserPlus className="w-5 h-5 text-[var(--primary)]" strokeWidth={1.75} />
+                    <span>
+                      {locale === 'ar'
+                        ? 'إضافة أو اعتماد أدمن جديد'
+                        : 'Create or Pre-Approve New Admin'}
+                    </span>
+                  </h3>
+                  <p className="text-xs text-[var(--mute)]">
+                    {locale === 'ar'
+                      ? 'أضف بريد Google أو رقم الهاتف (E.164) ليتفعّل حساب الأدمن تلقائيًا فور تسجيل دخوله، أو فعّل مباشرة باستخدام Firebase UID.'
+                      : 'Pre-approve by Google email or phone number (activates automatically on sign-in), or activate directly by Firebase UID.'}
+                  </p>
+                </div>
+
+                <div className="inline-flex p-1 rounded-[12px] bg-[var(--bg)] border border-[var(--line)] gap-1">
+                  {[
+                    {
+                      id: 'email' as const,
+                      label: locale === 'ar' ? 'بريد Google' : 'Google Email',
+                      icon: Mail,
+                    },
+                    {
+                      id: 'phone' as const,
+                      label: locale === 'ar' ? 'رقم موبايل OTP' : 'Phone (E.164)',
+                      icon: Smartphone,
+                    },
+                    {
+                      id: 'uid' as const,
+                      label: locale === 'ar' ? 'UID مباشر' : 'Direct UID',
+                      icon: KeyRound,
+                    },
+                  ].map((mode) => {
+                    const Icon = mode.icon;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => {
+                          setAdminCreateMode(mode.id);
+                          setNewAdminContact('');
+                          setAdminActionError('');
+                        }}
+                        className={`px-3 py-1.5 rounded-[8px] text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                          adminCreateMode === mode.id
+                            ? 'bg-[var(--primary)] text-white'
+                            : 'text-[var(--ink-2)]'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{mode.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    value={newAdminName}
+                    onChange={(e) => setNewAdminName(e.target.value)}
+                    placeholder={locale === 'ar' ? 'اسم المسؤول' : 'Admin full name'}
+                    className="min-h-[44px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+                  />
+                  <input
+                    type={adminCreateMode === 'email' ? 'email' : 'text'}
+                    dir="ltr"
+                    value={newAdminContact}
+                    onChange={(e) => setNewAdminContact(e.target.value)}
+                    placeholder={
+                      adminCreateMode === 'email'
+                        ? 'admin@clinic.com'
+                        : adminCreateMode === 'phone'
+                        ? '+201012345678'
+                        : 'Firebase User UID'
+                    }
+                    className="min-h-[44px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] font-code text-sm"
+                  />
+                  <input
+                    type="text"
+                    value={newAdminRoleLabel}
+                    onChange={(e) => setNewAdminRoleLabel(e.target.value)}
+                    placeholder={locale === 'ar' ? 'المسمى (اختياري، مثل: مدير تشغيل)' : 'Role label (optional)'}
+                    className="min-h-[44px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+                  />
+                </div>
+
+                {adminActionError && (
+                  <p className="text-xs text-[var(--danger)] font-medium">{adminActionError}</p>
+                )}
+
+                <div className="flex justify-end">
+                  <Button
+                    variant="primary"
+                    disabled={savingNewAdmin || !newAdminName.trim() || !newAdminContact.trim()}
+                    onClick={handleCreateAdminOrInvite}
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>
+                      {savingNewAdmin
+                        ? t(locale, 'loading')
+                        : adminCreateMode === 'uid'
+                        ? locale === 'ar'
+                          ? 'تفعيل أدمن فورًا'
+                          : 'Activate Admin Now'
+                        : locale === 'ar'
+                        ? 'إنشاء اعتماد مسبق'
+                        : 'Create Pre-Approved Invite'}
+                    </span>
+                  </Button>
+                </div>
+              </Card>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Active & Revoked Admins */}
+                <Card className="space-y-3">
+                  <h3 className="font-semibold flex items-center gap-2">
+                    <ShieldCheck className="w-5 h-5 text-[var(--safe)]" strokeWidth={1.75} />
+                    <span>
+                      {locale === 'ar'
+                        ? `فريق الإدارة المعتمد (${activeAdmins.length + 1})`
+                        : `Active Admin Team (${activeAdmins.length + 1})`}
+                    </span>
+                  </h3>
+
+                  <div className="divide-y divide-[var(--line)] text-sm">
+                    {/* Primary Super Admin Always Protected */}
+                    <div className="py-3 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold flex items-center gap-2">
+                          <span>{locale === 'ar' ? 'المشرف الرئيسي للنظام' : 'Primary Super Admin'}</span>
+                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--safe-soft)] text-[var(--safe)] font-medium">
+                            {locale === 'ar' ? 'رئيسي (محمي)' : 'Super Admin'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-[var(--mute)] font-code" dir="ltr">
+                          {SUPER_ADMIN_EMAIL}
+                        </div>
                       </div>
                     </div>
-                  ))}
-                </div>
-              )}
-            </Card>
+
+                    {activeAdmins
+                      .filter((m) => m.email?.toLowerCase() !== SUPER_ADMIN_EMAIL)
+                      .map((m) => (
+                        <div key={m.uid} className="py-3 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="font-semibold flex items-center gap-2">
+                              <span>{m.displayName}</span>
+                              {m.roleLabel && (
+                                <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--primary-soft)] text-[var(--primary)]">
+                                  {m.roleLabel}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-[var(--mute)] font-code" dir="ltr">
+                              {m.email || m.phone || m.uid}
+                            </div>
+                          </div>
+                          {m.uid !== adminUid && (
+                            <Button
+                              variant="secondary"
+                              className="min-h-[36px] px-3 text-xs text-[var(--danger)]"
+                              onClick={async () => {
+                                await reviewAdminMember({
+                                  targetUid: m.uid,
+                                  status: 'revoked',
+                                  adminUid,
+                                });
+                                setBusyMsg(
+                                  locale === 'ar'
+                                    ? `تم إيقاف صلاحية ${m.displayName}.`
+                                    : `Revoked admin access for ${m.displayName}.`
+                                );
+                                await loadAll();
+                              }}
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                              <span>{locale === 'ar' ? 'إيقاف الصلاحية' : 'Revoke'}</span>
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+
+                    {revokedAdmins.length > 0 && (
+                      <div className="pt-3 space-y-2">
+                        <div className="text-xs font-semibold text-[var(--mute)]">
+                          {locale === 'ar' ? 'صلاحيات موقوفة' : 'Revoked / Rejected'}
+                        </div>
+                        {revokedAdmins.map((m) => (
+                          <div key={m.uid} className="py-2 flex flex-wrap items-center justify-between gap-2 opacity-80">
+                            <div>
+                              <div className="font-medium text-xs">{m.displayName}</div>
+                              <div className="text-[11px] text-[var(--mute)] font-code" dir="ltr">
+                                {m.email || m.phone || m.uid}
+                              </div>
+                            </div>
+                            <Button
+                              variant="secondary"
+                              className="min-h-[34px] px-3 text-xs"
+                              onClick={async () => {
+                                await reviewAdminMember({
+                                  targetUid: m.uid,
+                                  status: 'active',
+                                  adminUid,
+                                });
+                                await loadAll();
+                              }}
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>{locale === 'ar' ? 'إعادة تفعيل' : 'Re-approve'}</span>
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </Card>
+
+                {/* Pre-Approved Admin Invites */}
+                <Card className="space-y-3">
+                  <h3 className="font-semibold flex items-center gap-2">
+                    <Users className="w-5 h-5 text-[var(--primary)]" strokeWidth={1.75} />
+                    <span>
+                      {locale === 'ar'
+                        ? `دعوات الاعتماد المسبق (${openAdminInvites.length} نشطة)`
+                        : `Pre-Approved Admin Invites (${openAdminInvites.length} open)`}
+                    </span>
+                  </h3>
+
+                  {adminInvites.length === 0 ? (
+                    <p className="text-sm text-[var(--mute)]">
+                      {locale === 'ar'
+                        ? 'لا توجد دعوات اعتماد مسبق مسجلة.'
+                        : 'No pre-approved admin invites yet.'}
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[var(--line)] text-sm">
+                      {adminInvites.map((inv) => (
+                        <div key={inv.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="font-semibold flex items-center gap-2">
+                              <span>{inv.displayName}</span>
+                              <span
+                                className={`text-[11px] px-2 py-0.5 rounded-full font-code ${
+                                  inv.status === 'open'
+                                    ? 'bg-[var(--primary-soft)] text-[var(--primary)]'
+                                    : inv.status === 'claimed'
+                                    ? 'bg-[var(--safe-soft)] text-[var(--safe)]'
+                                    : 'bg-[var(--bg)] text-[var(--mute)]'
+                                }`}
+                              >
+                                {inv.status}
+                              </span>
+                            </div>
+                            <div className="text-xs text-[var(--mute)] font-code" dir="ltr">
+                              {inv.email || inv.phone}
+                            </div>
+                          </div>
+                          {inv.status === 'open' && (
+                            <Button
+                              variant="secondary"
+                              className="min-h-[34px] px-3 text-xs text-[var(--danger)]"
+                              onClick={async () => {
+                                await revokeAdminInvite(inv.id, adminUid);
+                                await loadAll();
+                              }}
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>{locale === 'ar' ? 'إلغاء الدعوة' : 'Revoke'}</span>
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+              </div>
+            </div>
           )}
 
           {/* A2 Platform Country Safety Config */}
@@ -296,12 +1863,31 @@ export function AdminPortal({
                       <span className="text-[var(--mute)]">{locale === 'ar' ? 'دعم نفسي:' : 'Hotline:'}</span>
                       <span className="font-code font-semibold">{cfg.mentalHealthHotline}</span>
                     </div>
+                    <div className="flex justify-between items-center pt-1 border-t border-[var(--line)]">
+                      <span className="text-[var(--mute)]">{locale === 'ar' ? 'فترة التجربة (يوم):' : 'Free trial (days):'}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={90}
+                        value={trialDrafts[cfg.country] ?? DEFAULT_TRIAL_DAYS}
+                        onChange={(e) =>
+                          setTrialDrafts((prev) => ({
+                            ...prev,
+                            [cfg.country]: Math.min(90, Math.max(0, Number(e.target.value) || 0)),
+                          }))
+                        }
+                        className="w-20 min-h-[34px] px-2 rounded-[8px] border border-[var(--line)] bg-[var(--bg)] font-code text-xs tabular-nums text-end"
+                      />
+                    </div>
                   </div>
                   <Button
                     variant="secondary"
                     className="w-full min-h-[40px] text-sm"
                     onClick={async () => {
-                      await upsertPlatformConfig(cfg, adminUid);
+                      await upsertPlatformConfig(
+                        { ...cfg, trialDays: trialDrafts[cfg.country] ?? DEFAULT_TRIAL_DAYS },
+                        adminUid
+                      );
                       await loadAll();
                     }}
                   >

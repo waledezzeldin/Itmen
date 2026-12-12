@@ -2,9 +2,11 @@ import { deidentifyText } from '../shared/riskEngine';
 import {
   ClinicalAlert,
   DailyCheckin,
+  DailyMedicationLog,
   Dialect,
   DiscrepancyItem,
   Locale,
+  Medication,
   ProtocolModuleId,
   RelativeReport,
   RiskLevel,
@@ -129,6 +131,8 @@ export async function generatePreVisitSummary(params: {
   relativeReports: RelativeReport[];
   alerts: ClinicalAlert[];
   protocolIds: ProtocolModuleId[];
+  medications?: Medication[];
+  medicationLogs?: DailyMedicationLog[];
   knownNames?: string[];
 }): Promise<{
   text: string;
@@ -156,6 +160,34 @@ export async function generatePreVisitSummary(params: {
     riskLevel: r.riskLevel,
   }));
 
+  const deidentifiedMeds = (params.medications || []).map((m) => ({
+    name: m.name,
+    dose: `${m.doseAmount} ${m.doseUnit}`,
+    frequency: m.frequency,
+    status: m.status,
+    startDate: m.startDate,
+    stopDate: m.stopDate,
+    taperSteps: m.taperSteps.map((s) => ({
+      dose: `${s.doseAmount} ${s.doseUnit}`,
+      startDate: s.startDate,
+      endDate: s.endDate,
+    })),
+  }));
+
+  const deidentifiedMedLogs = (params.medicationLogs || []).slice(0, 14).map((l) => ({
+    date: l.date,
+    takenCount: l.takenCount,
+    missedCount: l.missedCount,
+    missed: l.entries
+      .filter((e) => e.status === 'missed')
+      .map((e) => ({
+        medName: e.medName,
+        dose: `${e.prescribedDoseAmount} ${e.prescribedDoseUnit}`,
+        isTapering: e.isTapering,
+        reason: e.missedReason,
+      })),
+  }));
+
   const res = await fetch('/api/agent/pre-visit-summary', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -170,6 +202,8 @@ export async function generatePreVisitSummary(params: {
         ackAt: a.ackAt,
       })),
       protocolIds: params.protocolIds,
+      medications: deidentifiedMeds,
+      medicationLogs: deidentifiedMedLogs,
     }),
   });
   if (!res.ok) {
