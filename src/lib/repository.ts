@@ -133,6 +133,7 @@ export async function createOrUpdateUserProfile(
         reminderEnabled: payload.reminderEnabled,
         consentVersion: payload.consentVersion,
         ...(payload.consentSignedAt ? { consentSignedAt: payload.consentSignedAt } : {}),
+        ...(payload.ageConfirmed18 ? { ageConfirmed18: true, ageConfirmedAt: serverTimestamp() } : {}),
         isDoctor: payload.isDoctor,
         doctorStatus: payload.doctorStatus,
         theme: payload.theme,

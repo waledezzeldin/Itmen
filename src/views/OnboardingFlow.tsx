@@ -725,6 +725,7 @@ export function OnboardingWizard({
     checkinTime: string;
     reminderEnabled: boolean;
     consentVersion: number;
+    ageConfirmed18: true;
   }) => Promise<void>;
 }) {
   const [step, setStep] = useState<'dialect' | 'consent' | 'safety' | 'time'>('dialect');
@@ -733,6 +734,7 @@ export function OnboardingWizard({
   const [displayName, setDisplayName] = useState(initialName.split(' ')[0] || '');
   const [country, setCountry] = useState<CountryCode>('EG');
   const [agreed, setAgreed] = useState(false);
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [checkinTime, setCheckinTime] = useState('21:00');
   const [reminderEnabled, setReminderEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -914,6 +916,26 @@ export function OnboardingWizard({
               <span className="text-sm text-[var(--ink)] leading-relaxed">{t(locale, 'S05_checkbox')}</span>
             </label>
 
+            {/* 18+ confirmation (open issue 1: AI provider terms exclude under-18 users) */}
+            <div className="space-y-2">
+              <label
+                className={`flex items-start gap-3 p-4 rounded-[18px] border cursor-pointer transition-colors ${
+                  ageConfirmed
+                    ? 'bg-[var(--sage-soft)] border-[var(--sage)]'
+                    : 'bg-[var(--surface)] border-[var(--line)]'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={ageConfirmed}
+                  onChange={(e) => setAgeConfirmed(e.target.checked)}
+                  className="w-5 h-5 mt-0.5 accent-[var(--sage)]"
+                />
+                <span className="text-sm text-[var(--ink)] leading-relaxed">{t(locale, 'S05_age')}</span>
+              </label>
+              <p className="text-xs text-[var(--mute)] leading-relaxed px-1">{t(locale, 'S05_ageNote')}</p>
+            </div>
+
             <div className="flex gap-3">
               <Button variant="secondary" onClick={() => setStep('dialect')}>
                 {t(locale, 'back')}
@@ -921,7 +943,7 @@ export function OnboardingWizard({
               <Button
                 variant="primary"
                 className="flex-1"
-                disabled={!agreed}
+                disabled={!agreed || !ageConfirmed}
                 onClick={() => setStep('safety')}
               >
                 {t(locale, 'S05_agree')}
@@ -1059,6 +1081,7 @@ export function OnboardingWizard({
                     checkinTime,
                     reminderEnabled,
                     consentVersion: CONSENT_VERSION,
+                    ageConfirmed18: true,
                   });
                 } catch (e) {
                   setSaveError(

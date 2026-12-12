@@ -1,0 +1,54 @@
+# Itmen (اطمّن) — project context
+
+## What this is
+AI care-circle app for mental health follow-up between psychiatric visits. Users do a daily check-in (≤5 questions), can chat with a supportive AI, and build a care circle: 1 doctor + up to 3 trusted relatives. Relatives give a short report before each appointment and receive red-level safety alerts. Doctors see trends, alerts and an AI pre-visit summary. Admins manage verification, plans, payments and country config.
+
+- Markets: Egypt, UAE, Saudi Arabia. Arabic (RTL; Egyptian/Gulf/MSA) + English.
+- Competition: Dubai Chamber "Create AI Agents", category Best Societal AI Agent. Submission (prototype, pitch deck, demo video) due January 2027.
+- Demo uses **synthetic personas only**.
+- Team: founder/developer (embedded software engineer) + a practising psychiatrist as clinical consultant.
+
+## Reference documents (`docs/`)
+- `docs/01-Business-and-Work-Plan-AR.md` — decisions, business model, timeline (Arabic)
+- `docs/02-SRS.md` — numbered requirements (MVP / Later / Safety)
+- `docs/03-UI-UX-Requirements.md` — tokens, components C01–C20, screens S01–S34, R01–R04, D0–D4, A1–A2
+- `docs/04-Financial-Plan.md` + `docs/Financial Plan - Care Circle App.xlsx`
+
+When building a screen or feature, follow the matching screen card and SRS IDs exactly.
+
+## Stack (built in Google AI Studio)
+React 19 + TypeScript + Vite PWA, Tailwind, Recharts; Express `server.ts` with `/api/agent/*` routes; Firebase Auth + Firestore; Gemini via `@google/genai` server-side.
+Key files: `firestore.rules`, `server.ts`, `src/shared/riskEngine.ts`, `src/shared/subscription.ts`, `src/shared/medications.ts`.
+
+AI layer: routes in `server.ts` call only the provider-neutral `AIProvider` from `server/ai/` (`createAIProvider()`), never a vendor SDK directly. Env: `AI_PROVIDER`, `AI_MODEL`, `AI_PAID_TIER` (AI calls are blocked in production until `true`). To add a vendor, implement `server/ai/<vendor>.ts` and add a case in `server/ai/index.ts`.
+
+Commands: `bun install`, `bun run dev`, `bun run lint` (tsc), `bun run lint:rules`. `firestore.rules` and `DRAFT_firestore.rules` are kept identical.
+
+## Business model
+Hybrid: users subscribe directly OR their clinic pays. Safety features (help button, safety screen, emergency numbers, red alerts) are always free. Future: recommend verified doctors to users without one.
+
+## Non-negotiable safety rules
+- Final risk = max(rulesLevel, llmLevel). The LLM may raise, never lower.
+- Scores, riskLevel, alerts and summaries are written by the server only; Firestore rules must deny client writes.
+- Safety screen shows within 1 s of a red trigger and works offline.
+- Relatives never see check-ins, chat, scores, medications or risk levels.
+- The agent never diagnoses or advises on medication.
+- No names/phones sent to the LLM; de-identify on the server too, not only in the browser.
+
+## Open issues (fix in this order)
+1. Gemini API terms forbid use in clinical practice / medical advice / regulated-device use; unpaid-tier content is used by Google; apps likely used by under-18s are not allowed. Demo: paid key, synthetic data only, 18+ age confirmation at sign-up. Before real users: pick an AI provider whose terms allow health use (legal review); keep all AI behind `server.ts` so it can be swapped.
+2. Red alerts only exist in-app (`relativeAlerts`). Add push + SMS/WhatsApp to doctor and relatives, re-send every 15 min until acknowledged, record delivery status. Don't claim "X notified" unless delivered.
+3. Verify risk levels/alerts are server-written only (rules + server code).
+4. Server-side de-identification in addition to `deidentifyText()` in the browser.
+5. Remove hard-coded super-admin email; use a server-set custom claim.
+6. Medications: rename "prescribing" to "doctor's medication plan"; taper presets need clinical consultant approval or removal.
+7. PHQ/GAD items reworded to "today" are not validated scales: call them "daily indicators"; consultant sets thresholds.
+8. Keep the daily check-in free even without a subscription (it is the risk-detection path).
+9. Password min 8 + attempt limits; mandatory MFA for doctors and admins.
+10. Missing vs SRS: relative web link without account (R01–R04), scheduler (check-in reminders, relative report 48 h before appointment), audit of doctor opening a record, user data export.
+11. Confirm the Gemini model ID is the exact, non-preview name.
+
+## Verified helpline numbers (always show hours)
+- Egypt: ambulance 123; mental health hotline 16328 (24 h, Ministry of Health).
+- UAE: ambulance 998, police 999; 800-HOPE 8004673 (8 am–8 pm daily, call or WhatsApp) — add a night alternative (e.g. Abu Dhabi Sakina, 24/7).
+- KSA: ambulance 997; mental health consultations 920033360 (National Center for Mental Health Promotion / MOH).

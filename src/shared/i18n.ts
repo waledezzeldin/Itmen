@@ -42,6 +42,8 @@ export const STRINGS = {
     S05_aiTitle: 'الذكاء الاصطناعي والخصوصية',
     S05_aiBody: 'مساعد ذكي بيسألك الأسئلة اليومية بلطف. اسمك ورقمك عمرهم ما بيتبعتوا للذكاء الاصطناعي.',
     S05_checkbox: 'موافق على الشروط وسياسة الخصوصية واستخدام المتابعة اليومية',
+    S05_age: 'أؤكد إن عمري 18 سنة أو أكتر',
+    S05_ageNote: 'اطمّن للكبار من 18 سنة. لو سنك أقل، اتكلم مع حد كبير بتثق فيه. أرقام الطوارئ متاحة دايمًا.',
     S05_note: 'موافقات مشاركة البيانات مع الدكتور أو الأقارب بتختارها بنفسك لما تضيفهم في دايرتك.',
     S05_agree: 'موافق وكمّل',
     // S06 Safety Onboarding
@@ -173,6 +175,8 @@ export const STRINGS = {
     S05_aiTitle: 'AI & Privacy',
     S05_aiBody: 'An AI companion gently asks your daily questions. Your name and phone number are never shared with the AI.',
     S05_checkbox: 'I agree to the Terms, Privacy Policy, and daily follow-up use',
+    S05_age: 'I confirm I am 18 years or older',
+    S05_ageNote: 'Itmen is for adults aged 18+. If you are younger, please talk to an adult you trust. Emergency numbers are always available.',
     S05_note: 'Specific sharing permissions for your doctor or relatives are chosen when you add them to your circle.',
     S05_agree: 'Agree & Continue',
     S06_title: 'If you are in danger',

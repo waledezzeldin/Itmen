@@ -783,6 +783,7 @@ function MainApp() {
                 reminderEnabled: data.reminderEnabled,
                 consentVersion: data.consentVersion,
                 consentSignedAt: new Date().toISOString(),
+                ageConfirmed18: data.ageConfirmed18,
                 isDoctor: false,
                 doctorStatus: 'none',
                 theme: 'light',

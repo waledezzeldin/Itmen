@@ -91,7 +91,7 @@ service cloud.firestore {
     // ─── Validation Blueprints ──────────────────────────────────────────────
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'locale', 'dialect', 'country', 'checkinTime', 'reminderEnabled', 'consentVersion', 'isDoctor', 'doctorStatus', 'theme', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'locale', 'dialect', 'country', 'checkinTime', 'reminderEnabled', 'consentVersion', 'consentSignedAt', 'isDoctor', 'doctorStatus', 'theme', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'locale', 'dialect', 'country', 'checkinTime', 'reminderEnabled', 'consentVersion', 'consentSignedAt', 'ageConfirmed18', 'ageConfirmedAt', 'isDoctor', 'doctorStatus', 'theme', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         data.locale in ['ar', 'en'] &&
@@ -101,6 +101,8 @@ service cloud.firestore {
         data.reminderEnabled is bool &&
         data.consentVersion is int && data.consentVersion >= 0 && data.consentVersion <= 100 &&
         (!('consentSignedAt' in data) || (data.consentSignedAt is string && data.consentSignedAt.size() <= 40)) &&
+        (!('ageConfirmed18' in data) || data.ageConfirmed18 == true) &&
+        (!('ageConfirmedAt' in data) || data.ageConfirmedAt is timestamp) &&
         data.isDoctor is bool &&
         data.doctorStatus in ['none', 'pending', 'verified', 'rejected'] &&
         data.theme in ['light', 'dark'] &&
@@ -562,6 +564,9 @@ service cloud.firestore {
       allow create: if isValidId(uid) && isOwner(uid) && isValidUserProfile(incoming()) &&
         incoming().uid == request.auth.uid &&
         incoming().doctorStatus in ['none', 'pending'] &&
+        // 18+ confirmation (open issue 1). Doctors and verified admins are exempt.
+        (incoming().isDoctor == true || isAdmin() ||
+          (incoming().get('ageConfirmed18', false) == true && incoming().ageConfirmedAt == request.time)) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(uid) && isValidUserProfile(incoming()) && (

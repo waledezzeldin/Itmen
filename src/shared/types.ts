@@ -42,6 +42,9 @@ export interface UserProfile {
   reminderEnabled: boolean;
   consentVersion: number;
   consentSignedAt?: string;
+  /** User confirmed they are 18+ at sign-up. Required for non-doctor accounts. */
+  ageConfirmed18?: boolean;
+  ageConfirmedAt?: unknown;
   isDoctor: boolean;
   doctorStatus: 'none' | 'pending' | 'verified' | 'rejected';
   theme: 'light' | 'dark';

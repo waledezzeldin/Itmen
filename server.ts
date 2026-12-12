@@ -3,25 +3,15 @@ import express from 'express';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import { createAIProvider, LLM_TIMEOUT, type JsonSchema } from './server/ai/index.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 
-const ai = process.env.GEMINI_API_KEY
-  ? new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    })
-  : null;
-
-const MODEL_NAME = 'gemini-4-hydrogen';
+// All LLM access goes through this provider so the vendor can be swapped.
+const ai = createAIProvider();
 
 function dialectInstruction(dialect: string): string {
   switch (dialect) {
@@ -36,52 +26,6 @@ function dialectInstruction(dialect: string): string {
   }
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('LLM_TIMEOUT')), ms);
-    promise
-      .then((val) => {
-        clearTimeout(timer);
-        resolve(val);
-      })
-      .catch((err) => {
-        clearTimeout(timer);
-        reject(err);
-      });
-  });
-}
-
-function safeParseJson<T = Record<string, unknown>>(raw: string | undefined): T {
-  const cleaned = (raw ?? '{}')
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/, '')
-    .trim();
-  return JSON.parse(cleaned || '{}') as T;
-}
-
-async function callWithRetry<T>(fn: () => Promise<T>, timeoutMs: number, maxAttempts = 2): Promise<T> {
-  let lastErr: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      return await withTimeout(fn(), timeoutMs);
-    } catch (err) {
-      lastErr = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      const isAuthOrConfig =
-        msg.includes('API_KEY_INVALID') ||
-        msg.includes('PERMISSION_DENIED') ||
-        msg.includes('NOT_FOUND') ||
-        msg.includes('400');
-      if (isAuthOrConfig || attempt >= maxAttempts) {
-        throw err;
-      }
-      await new Promise((r) => setTimeout(r, 400 * attempt));
-    }
-  }
-  throw lastErr;
-}
-
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
@@ -91,8 +35,8 @@ async function startServer() {
   app.post('/api/agent/checkin-reflection', async (req, res) => {
     try {
       const { dialect = 'egyptian', mood, sleepHours, medicationTaken, riskLevel } = req.body ?? {};
-      if (!ai) {
-        return res.status(503).json({ error: 'Gemini API key is not configured in server secrets.' });
+      if (!ai.available) {
+        return res.status(503).json({ error: ai.unavailableReason });
       }
 
       const systemInstruction = `You are Itmen (اطمّن), a supportive non-clinical mental health follow-up companion.
@@ -105,25 +49,18 @@ Rules:
 
       const prompt = `De-identified check-in data: mood=${mood ?? 'unknown'}/10, sleepHours=${sleepHours ?? 'unknown'}, medicationTaken=${medicationTaken ?? 'unknown'}, ruleRiskLevel=${riskLevel ?? 0}.`;
 
-      const response = await callWithRetry(
-        () =>
-          ai.models.generateContent({
-            model: MODEL_NAME,
-            contents: prompt,
-            config: {
-              systemInstruction,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            },
-          }),
-        18000,
-        2
-      );
+      const reflection = await ai.generateText({
+        system: systemInstruction,
+        prompt,
+        effort: 'low',
+        timeoutMs: 18000,
+      });
 
-      return res.json({ reflection: (response.text ?? '').trim() });
+      return res.json({ reflection });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Agent error';
-      console.error('[checkin-reflection] Gemini error:', message);
-      return res.status(message === 'LLM_TIMEOUT' ? 504 : 500).json({ error: message });
+      console.error('[checkin-reflection] AI error:', message);
+      return res.status(message === LLM_TIMEOUT ? 504 : 500).json({ error: message });
     }
   });
 
@@ -142,9 +79,9 @@ Rules:
         return res.status(400).json({ error: 'Message text is required.' });
       }
 
-      if (!ai) {
+      if (!ai.available) {
         return res.status(503).json({
-          error: 'Gemini API key is not configured.',
+          error: ai.unavailableReason,
           llmRiskLevel: 0,
           llmReason: 'llm_unavailable',
           fallback: true,
@@ -177,54 +114,37 @@ ${recentContext || 'None'}
 Current user message (de-identified):
 ${message.slice(0, 2000)}`;
 
-      const response = await callWithRetry(
-        () =>
-          ai.models.generateContent({
-            model: MODEL_NAME,
-            contents: prompt,
-            config: {
-              systemInstruction,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  llmRiskLevel: {
-                    type: Type.INTEGER,
-                    description: 'Assessed risk level: 0, 1, 2, or 3',
-                  },
-                  llmReason: {
-                    type: Type.STRING,
-                    description: 'Brief clinical-facing reason in English (max 150 chars)',
-                  },
-                  reply: {
-                    type: Type.STRING,
-                    description: 'Warm, non-clinical user-facing response in the target dialect',
-                  },
-                  needsFollowupClarification: {
-                    type: Type.BOOLEAN,
-                    description: 'True if level >= 2 and gentle C-SSRS safety check prompt should be offered',
-                  },
-                },
-                required: ['llmRiskLevel', 'llmReason', 'reply', 'needsFollowupClarification'],
-              },
-            },
-          }),
-        20000,
-        2
-      );
+      const schema: JsonSchema = {
+        type: 'object',
+        properties: {
+          llmRiskLevel: { type: 'integer', description: 'Assessed risk level: 0, 1, 2, or 3' },
+          llmReason: {
+            type: 'string',
+            description: 'Brief clinical-facing reason in English (max 150 chars)',
+          },
+          reply: {
+            type: 'string',
+            description: 'Warm, non-clinical user-facing response in the target dialect',
+          },
+          needsFollowupClarification: {
+            type: 'boolean',
+            description: 'True if level >= 2 and gentle C-SSRS safety check prompt should be offered',
+          },
+        },
+        required: ['llmRiskLevel', 'llmReason', 'reply', 'needsFollowupClarification'],
+      };
 
-      const parsed = safeParseJson<{
+      const parsed = await ai.generateJson<{
         llmRiskLevel?: number;
         llmReason?: string;
         reply?: string;
         needsFollowupClarification?: boolean;
-      }>(response.text);
+      }>({ system: systemInstruction, prompt, effort: 'low', timeoutMs: 20000, schema });
       const level = Math.min(3, Math.max(0, Number(parsed.llmRiskLevel) || 0));
       const replyText = String(parsed.reply || '').trim();
 
       if (!replyText) {
-        console.warn('[assess-and-reply] Empty reply from Gemini:', response.text);
+        console.warn('[assess-and-reply] Empty reply from AI model');
         return res.status(502).json({
           error: 'Empty reply from AI model',
           llmRiskLevel: level,
@@ -239,16 +159,16 @@ ${message.slice(0, 2000)}`;
         llmReason: String(parsed.llmReason || ''),
         reply: replyText,
         needsFollowupClarification: Boolean(parsed.needsFollowupClarification),
-        modelVersion: MODEL_NAME,
+        modelVersion: ai.modelId,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Agent error';
-      console.error('[assess-and-reply] Gemini error:', message);
+      console.error('[assess-and-reply] AI error:', message);
       // Per SRS RISK-04: never block user on LLM failure/timeout
-      return res.status(message === 'LLM_TIMEOUT' ? 504 : 500).json({
+      return res.status(message === LLM_TIMEOUT ? 504 : 500).json({
         error: message,
         llmRiskLevel: 0,
-        llmReason: message === 'LLM_TIMEOUT' ? 'llm_timeout' : 'fallback_on_error',
+        llmReason: message === LLM_TIMEOUT ? 'llm_timeout' : 'fallback_on_error',
         fallback: true,
       });
     }
@@ -258,8 +178,8 @@ ${message.slice(0, 2000)}`;
   app.post('/api/agent/relative-concern', async (req, res) => {
     try {
       const { dialect = 'egyptian', chips = [], text = '' } = req.body ?? {};
-      if (!ai) {
-        return res.status(503).json({ error: 'Gemini API key is not configured.' });
+      if (!ai.available) {
+        return res.status(503).json({ error: ai.unavailableReason });
       }
 
       const systemInstruction = `You are Itmen (اطمّن) receiving a concern report from a trusted family member.
@@ -273,35 +193,25 @@ Return JSON:
       const prompt = `Selected concern tags: ${JSON.stringify(chips)}
 Relative description (de-identified): ${String(text).slice(0, 1500)}`;
 
-      const response = await callWithRetry(
-        () =>
-          ai.models.generateContent({
-            model: MODEL_NAME,
-            contents: prompt,
-            config: {
-              systemInstruction,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  riskLevel: { type: Type.INTEGER },
-                  reason: { type: Type.STRING },
-                  guidanceToRelative: { type: Type.STRING },
-                },
-                required: ['riskLevel', 'reason', 'guidanceToRelative'],
-              },
-            },
-          }),
-        20000,
-        2
-      );
-
-      const parsed = safeParseJson<{
+      const parsed = await ai.generateJson<{
         riskLevel?: number;
         reason?: string;
         guidanceToRelative?: string;
-      }>(response.text);
+      }>({
+        system: systemInstruction,
+        prompt,
+        effort: 'low',
+        timeoutMs: 20000,
+        schema: {
+          type: 'object',
+          properties: {
+            riskLevel: { type: 'integer' },
+            reason: { type: 'string' },
+            guidanceToRelative: { type: 'string' },
+          },
+          required: ['riskLevel', 'reason', 'guidanceToRelative'],
+        },
+      });
       return res.json({
         riskLevel: Math.min(3, Math.max(0, Number(parsed.riskLevel) || 0)),
         reason: String(parsed.reason || 'Relative concern submitted'),
@@ -309,7 +219,7 @@ Relative description (de-identified): ${String(text).slice(0, 1500)}`;
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Agent error';
-      console.error('[relative-concern] Gemini error:', message);
+      console.error('[relative-concern] AI error:', message);
       return res.status(500).json({ error: message });
     }
   });
@@ -327,8 +237,8 @@ Relative description (de-identified): ${String(text).slice(0, 1500)}`;
         medicationLogs = [],
       } = req.body ?? {};
 
-      if (!ai) {
-        return res.status(503).json({ error: 'Gemini API key is not configured.' });
+      if (!ai.available) {
+        return res.status(503).json({ error: ai.unavailableReason });
       }
 
       const langNote =
@@ -352,65 +262,49 @@ Recent check-ins (de-identified): ${JSON.stringify(checkins.slice(0, 14))}
 Alerts: ${JSON.stringify(alerts.slice(0, 10))}
 Relative observer reports: ${JSON.stringify(relativeReports.slice(0, 5))}`;
 
-      const response = await callWithRetry(
-        () =>
-          ai.models.generateContent({
-            model: MODEL_NAME,
-            contents: prompt,
-            config: {
-              systemInstruction,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
+      const parsed = await ai.generateJson<Record<string, unknown>>({
+        system: systemInstruction,
+        prompt,
+        effort: 'medium',
+        timeoutMs: 30000,
+        schema: {
+          type: 'object',
+          properties: {
+            text: {
+              type: 'string',
+              description: 'Concise overall clinical synthesis paragraph with inline date citations.',
+            },
+            trendSummary: {
+              type: 'string',
+              description: 'Key trend shifts in mood, sleep, energy, and medication adherence.',
+            },
+            discrepancies: {
+              type: 'array',
+              items: {
+                type: 'object',
                 properties: {
-                  text: {
-                    type: Type.STRING,
-                    description: 'Concise overall clinical synthesis paragraph with inline date citations.',
-                  },
-                  trendSummary: {
-                    type: Type.STRING,
-                    description: 'Key trend shifts in mood, sleep, energy, and medication adherence.',
-                  },
-                  discrepancies: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        topic: { type: Type.STRING },
-                        subjectStatement: { type: Type.STRING },
-                        relativeStatement: { type: Type.STRING },
-                        dateRef: { type: Type.STRING },
-                      },
-                      required: ['topic', 'subjectStatement', 'relativeStatement', 'dateRef'],
-                    },
-                  },
-                  suggestedQuestions: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                  },
-                  citations: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                  },
+                  topic: { type: 'string' },
+                  subjectStatement: { type: 'string' },
+                  relativeStatement: { type: 'string' },
+                  dateRef: { type: 'string' },
                 },
-                required: ['text', 'trendSummary', 'discrepancies', 'suggestedQuestions', 'citations'],
+                required: ['topic', 'subjectStatement', 'relativeStatement', 'dateRef'],
               },
             },
-          }),
-        30000,
-        2
-      );
-
-      const parsed = safeParseJson<Record<string, unknown>>(response.text);
+            suggestedQuestions: { type: 'array', items: { type: 'string' } },
+            citations: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['text', 'trendSummary', 'discrepancies', 'suggestedQuestions', 'citations'],
+        },
+      });
       return res.json({
         ...parsed,
-        modelVersion: MODEL_NAME,
+        modelVersion: ai.modelId,
         promptVersion: 'v1.0-previsit',
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Summary generation error';
-      console.error('[pre-visit-summary] Gemini error:', message);
+      console.error('[pre-visit-summary] AI error:', message);
       return res.status(500).json({ error: message });
     }
   });
