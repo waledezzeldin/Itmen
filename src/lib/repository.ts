@@ -134,6 +134,7 @@ export async function createOrUpdateUserProfile(
         consentVersion: payload.consentVersion,
         ...(payload.consentSignedAt ? { consentSignedAt: payload.consentSignedAt } : {}),
         ...(payload.ageConfirmed18 ? { ageConfirmed18: true, ageConfirmedAt: serverTimestamp() } : {}),
+        ...(payload.addressForm ? { addressForm: payload.addressForm } : {}),
         isDoctor: payload.isDoctor,
         doctorStatus: payload.doctorStatus,
         theme: payload.theme,
@@ -150,6 +151,7 @@ export async function createOrUpdateUserProfile(
         reminderEnabled: payload.reminderEnabled,
         consentVersion: payload.consentVersion,
         ...(payload.consentSignedAt ? { consentSignedAt: payload.consentSignedAt } : {}),
+        ...(payload.addressForm ? { addressForm: payload.addressForm } : {}),
         theme: payload.theme,
         updatedAt: serverTimestamp(),
       });

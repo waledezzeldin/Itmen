@@ -1,4 +1,4 @@
-import { Locale } from './types';
+import { AddressForm, Locale } from './types';
 
 export const STRINGS = {
   ar: {
@@ -29,13 +29,20 @@ export const STRINGS = {
     S01_b2: 'دكتورك يشوف الصورة كاملة بين الزيارات',
     S01_b3: 'الناس اللي بتثق فيهم جنبك في أي وقت',
     S01_ctaStart: 'ابدأ بحساب Google',
-    S01_ctaRelativeLink: 'معاك كود أو رابط قريب؟',
     // S04 Dialect & Name
     S04_title: 'تحب نتكلم إزاي؟',
     S04_nameLabel: 'اسمك اللي تحب نناديك بيه',
     S04_nameHint: 'الاسم الأول بس — عمره ما بيتبعت للذكاء الاصطناعي',
     S04_countryLabel: 'البلد (لأرقام الطوارئ المحلية)',
     S04_continue: 'كمّل',
+    // S04b Address form (asked once after first sign-up)
+    S04b_title: 'تحب نكلمك إزاي؟',
+    S04b_sub: 'علشان نكلمك بالطريقة الصح في التطبيق وفي المحادثة مع المساعد.',
+    S04b_male: 'مذكر — «إنتَ عامل إيه؟»',
+    S04b_female: 'مؤنث — «إنتِ عاملة إيه؟»',
+    S04b_unspecified: 'أفضّل ما أحددش',
+    S04b_note: 'ده بيغيّر طريقة الكلام بس، ومش بيأثر على المتابعة. تقدر تغيّره من الإعدادات.',
+    S04b_settingsLabel: 'طريقة مخاطبتك',
     // S05 Consent
     S05_title: 'قبل ما نبدأ',
     S05_summary: 'إجاباتك محفوظة ومتشفرة. إنت اللي بتقرر مين يشوف إيه، وتقدر تغيّر رأيك في أي وقت.',
@@ -60,6 +67,10 @@ export const STRINGS = {
     // S09 Home
     S09_segmentMine: 'متابعتي',
     S09_segmentSupporting: 'اللي بتابعهم',
+    S09_supporterFreeTitle: 'أدوات الأقارب مجانية دايمًا',
+    S09_supporterFreeBody: 'تقدر تملا تقرير قبل الموعد وتستقبل تنبيهات الأمان من غير أي اشتراك. لو حابب تتابع حالتك إنت كمان، اختار باقة.',
+    S09_supporterOpen: 'افتح «اللي بتابعهم»',
+    S09_trackMyself: 'عايز أتابع نفسي كمان',
     S09_readyTitle: 'جاهز لأسئلة النهارده؟',
     S09_readySub: 'دقيقتين بس، وبلمسات بسيطة.',
     S09_startCheckin: 'ابدأ',
@@ -164,12 +175,18 @@ export const STRINGS = {
     S01_b2: 'Your doctor sees the full picture between visits',
     S01_b3: 'Trusted loved ones beside you when needed',
     S01_ctaStart: 'Continue with Google',
-    S01_ctaRelativeLink: 'Have an invite code or relative link?',
     S04_title: 'How would you like us to talk?',
     S04_nameLabel: 'Name you prefer to be called',
     S04_nameHint: 'First name only — never sent to AI models',
     S04_countryLabel: 'Country (for local emergency numbers)',
     S04_continue: 'Continue',
+    S04b_title: 'How should we address you?',
+    S04b_sub: 'Arabic changes with gender, so this lets the app and the AI companion speak to you correctly.',
+    S04b_male: 'Male (he / him)',
+    S04b_female: 'Female (she / her)',
+    S04b_unspecified: 'Prefer not to say',
+    S04b_note: 'This only changes wording; it does not affect your follow-up. You can change it in Settings.',
+    S04b_settingsLabel: 'How we address you',
     S05_title: 'Before we begin',
     S05_summary: 'Your check-ins are stored securely. You decide who sees what, and you can change your mind anytime.',
     S05_aiTitle: 'AI & Privacy',
@@ -190,6 +207,10 @@ export const STRINGS = {
     S07_reminder: 'Send one gentle reminder after 3 hours if missed',
     S09_segmentMine: 'My tracking',
     S09_segmentSupporting: 'People I support',
+    S09_supporterFreeTitle: 'Relative tools are always free',
+    S09_supporterFreeBody: 'You can fill in pre-visit reports and receive safety alerts without any subscription. To track your own wellbeing too, choose a plan.',
+    S09_supporterOpen: 'Open "People I support"',
+    S09_trackMyself: 'Track myself too',
     S09_readyTitle: 'Ready for today’s check-in?',
     S09_readySub: 'Just two minutes, simple taps.',
     S09_startCheckin: 'Start',
@@ -261,6 +282,85 @@ export const STRINGS = {
   },
 } as const;
 
-export function t(locale: Locale, key: keyof typeof STRINGS.ar): string {
+export type StringKey = keyof typeof STRINGS.ar;
+
+/**
+ * Feminine Egyptian-Arabic variants for strings that address the user directly.
+ * Only keys whose wording changes are listed; everything else is shared.
+ * The default STRINGS.ar text is the masculine / unspecified form.
+ */
+const AR_FEMININE: Partial<Record<StringKey, string>> = {
+  needHelp: 'محتاجة مساعدة؟',
+  retry: 'جربي تاني',
+  save: 'احفظي',
+  S04b_note: 'ده بيغيّر طريقة الكلام بس، ومش بيأثر على المتابعة. تقدري تغيّريه من الإعدادات.',
+  S05_summary: 'إجاباتك محفوظة ومتشفرة. إنتِ اللي بتقرري مين يشوف إيه، وتقدري تغيّري رأيك في أي وقت.',
+  S05_checkbox: 'موافقة على الشروط وسياسة الخصوصية واستخدام المتابعة اليومية',
+  S05_ageNote: 'اطمّن للكبار من 18 سنة. لو سنك أقل، اتكلمي مع حد كبير بتثقي فيه. أرقام الطوارئ متاحة دايمًا.',
+  S05_note: 'موافقات مشاركة البيانات مع الدكتور أو الأقارب بتختاريها بنفسك لما تضيفيهم في دايرتك.',
+  S05_agree: 'موافقة وكمّلي',
+  S04_continue: 'كمّلي',
+  S06_body: 'اطمّن مش خدمة طوارئ. لو حاسة إنك ممكن تأذي نفسك أو حد تاني، كلّمي الطوارئ فورًا.',
+  S09_supporterFreeBody: 'تقدري تملي تقرير قبل الموعد وتستقبلي تنبيهات الأمان من غير أي اشتراك. لو حابة تتابعي حالتك إنتِ كمان، اختاري باقة.',
+  S09_supporterOpen: 'افتحي «اللي بتابعيهم»',
+  S09_segmentSupporting: 'اللي بتابعيهم',
+  S09_trackMyself: 'عايزة أتابع نفسي كمان',
+  S09_readyTitle: 'جاهزة لأسئلة النهارده؟',
+  S09_startCheckin: 'ابدئي',
+  S09_doneTitle: 'خلصتي النهارده ✓ — شكرًا إنك طمّنتينا',
+  S09_talkMore: 'عايزة تتكلمي أكتر؟',
+  S09_returningTitle: 'أهلًا بيكي تاني، وحشتينا',
+  S09_addCircle: 'ضيفي حد',
+  S10_explainer: 'الناس دي اختارتك تكوني جنبهم. إنتِ مش بتشوفي إجاباتهم ولا محادثاتهم.',
+  S10_empty: 'لسه ما حدش ضافك. لما حد يبعتلك دعوة وتقبليها هيظهر هنا.',
+  S10_submitReport: 'ابعتي رأيك قبل الميعاد',
+  S10_imWorried: 'أنا قلقانة عليه',
+  S12_title: 'محتاجة مساعدة؟',
+  S12_optCircle: 'عايزة أكلم حد من دايرتي',
+  S12_optTalk: 'عايزة أتكلم شوية',
+  S16_placeholder: 'اكتبي اللي في بالك، ولو كلمة…',
+  S16_skipWrite: 'مش عايزة أكتب دلوقتي',
+  S16_sharedNote: 'دكتورك هيشوف ملخص من اللي بتكتبيه',
+  S16_privateNote: 'ده ليكي إنتِ بس',
+  S17_title: 'شكرًا إنك طمّنتينا',
+  S17_orangeSoft: 'هنطمّن عليكي تاني بكرة بدري شوية.',
+  S18_capReached: 'وصلنا للحد اليومي للمحادثة. نكمّل بكرة، ولو محتاجة دعم دلوقتي اضغطي «محتاجة مساعدة؟» فوق.',
+  S20_title: 'إنتِ مش لوحدك',
+  S20_notified: 'بلّغنا دكتورك والناس اللي اخترتيهم.',
+  S22_addDoctor: 'ضيفي دكتورك',
+  S22_addRelative: 'ضيفي حد',
+  S22_enterCode: 'عندك كود دعوة؟ دخّليه هنا',
+};
+
+// Address form of the signed-in client. Set once per render by App (and by the
+// onboarding wizard while the user is choosing), read by t() everywhere.
+let currentAddressForm: AddressForm = 'unspecified';
+
+export function setAddressForm(form: AddressForm | undefined): void {
+  currentAddressForm = form ?? 'unspecified';
+}
+
+export function getAddressForm(): AddressForm {
+  return currentAddressForm;
+}
+
+/**
+ * Translate a key. Arabic strings follow the user's address form; pass `form`
+ * to override (e.g. while the user is still choosing it).
+ */
+export function t(locale: Locale, key: StringKey, form: AddressForm = currentAddressForm): string {
+  if (locale === 'ar' && form === 'female') {
+    const fem = AR_FEMININE[key];
+    if (fem) return fem;
+  }
   return STRINGS[locale][key] || STRINGS.en[key];
+}
+
+/**
+ * Pick between masculine/default and feminine Arabic for inline strings that
+ * are not in STRINGS. English callers just pass the same text twice or use
+ * their own ternary.
+ */
+export function byForm(masculine: string, feminine: string | undefined, form: AddressForm = currentAddressForm): string {
+  return form === 'female' && feminine ? feminine : masculine;
 }

@@ -1,5 +1,7 @@
 import { deidentifyText } from '../shared/riskEngine';
+import { getAddressForm } from '../shared/i18n';
 import {
+  AddressForm,
   ClinicalAlert,
   DailyCheckin,
   DailyMedicationLog,
@@ -18,12 +20,14 @@ export async function fetchCheckinReflection(params: {
   sleepHours?: number;
   medicationTaken?: boolean;
   riskLevel: RiskLevel;
+  /** Grammar only. Defaults to the signed-in user's choice. */
+  addressForm?: AddressForm;
 }): Promise<string> {
   try {
     const res = await fetch('/api/agent/checkin-reflection', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
+      body: JSON.stringify({ ...params, addressForm: params.addressForm ?? getAddressForm() }),
     });
     if (!res.ok) return '';
     const data = await res.json();
@@ -40,6 +44,8 @@ export async function assessAndReplyWithAgent(params: {
   history?: { role: string; text: string }[];
   ruleRiskLevel: RiskLevel;
   mode?: 'chat' | 'checkin_open';
+  /** Grammar only. Defaults to the signed-in user's choice. */
+  addressForm?: AddressForm;
 }): Promise<{
   llmRiskLevel: RiskLevel;
   llmReason: string;
@@ -63,6 +69,7 @@ export async function assessAndReplyWithAgent(params: {
         history: safeHistory,
         ruleRiskLevel: params.ruleRiskLevel,
         mode: params.mode || 'chat',
+        addressForm: params.addressForm ?? getAddressForm(),
       }),
     });
     const data = await res.json();
@@ -97,6 +104,8 @@ export async function submitRelativeConcernToAgent(params: {
   chips: string[];
   text: string;
   knownNames?: string[];
+  /** The relative's own address form (grammar only). Defaults to the signed-in user's choice. */
+  addressForm?: AddressForm;
 }): Promise<{ riskLevel: RiskLevel; reason: string; guidanceToRelative: string }> {
   const safeText = deidentifyText(params.text, params.knownNames || []);
   try {
@@ -107,6 +116,7 @@ export async function submitRelativeConcernToAgent(params: {
         dialect: params.dialect,
         chips: params.chips,
         text: safeText,
+        addressForm: params.addressForm ?? getAddressForm(),
       }),
     });
     if (!res.ok) throw new Error('Failed');

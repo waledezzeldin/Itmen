@@ -28,7 +28,7 @@ import {
   requestAdminAccess,
 } from './lib/repository';
 import { BUNDLED_SAFETY_CONFIG, CONSENT_VERSION } from './shared/safetyConfig';
-import { t } from './shared/i18n';
+import { setAddressForm, t } from './shared/i18n';
 import {
   AdminMember,
   CareLink,
@@ -155,6 +155,8 @@ function MainApp() {
 
   // Sync HTML dir/lang & dark mode
   const activeLocale = profile?.locale || locale;
+  // Arabic wording follows the client's chosen address form (doctor/admin screens use the default).
+  setAddressForm(loginRole === 'client' ? profile?.addressForm : undefined);
   const activeTheme = profile?.theme || 'light';
 
   useEffect(() => {
@@ -489,11 +491,6 @@ function MainApp() {
         onSignInPhonePassword={handleSignInPhonePassword}
         onSendPhoneOtp={handleSendPhoneOtp}
         onVerifyPhoneOtp={handleVerifyPhoneOtp}
-        onOpenRelativeInvite={() => {
-          updateLoginRole('client');
-          setShowInviteJoinSheet(true);
-          handleGoogleSignIn();
-        }}
         signingIn={signingIn}
         authError={authError}
         onClearAuthError={() => setAuthError('')}
@@ -784,6 +781,7 @@ function MainApp() {
                 consentVersion: data.consentVersion,
                 consentSignedAt: new Date().toISOString(),
                 ageConfirmed18: data.ageConfirmed18,
+                addressForm: data.addressForm,
                 isDoctor: false,
                 doctorStatus: 'none',
                 theme: 'light',

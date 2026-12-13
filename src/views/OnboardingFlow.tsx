@@ -27,8 +27,8 @@ import {
   RecaptchaVerifier,
 } from '../lib/firebase';
 import { BUNDLED_SAFETY_CONFIG, CONSENT_VERSION, COUNTRY_META } from '../shared/safetyConfig';
-import { t } from '../shared/i18n';
-import { CountryCode, Dialect, Locale, LoginRole } from '../shared/types';
+import { setAddressForm, t } from '../shared/i18n';
+import { AddressForm, CountryCode, Dialect, Locale, LoginRole } from '../shared/types';
 import { Button, Card, CheckinProgress } from '../components/ui';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 
@@ -62,7 +62,6 @@ export function WelcomeScreen({
   onSignInPhonePassword,
   onSendPhoneOtp,
   onVerifyPhoneOtp,
-  onOpenRelativeInvite,
   signingIn,
   authError,
   onClearAuthError,
@@ -79,7 +78,6 @@ export function WelcomeScreen({
     otpCode: string,
     isResetPassword?: boolean
   ) => Promise<void>;
-  onOpenRelativeInvite: () => void;
   signingIn: boolean;
   authError?: string;
   onClearAuthError?: () => void;
@@ -675,9 +673,6 @@ export function WelcomeScreen({
           >
             {signingIn ? t(locale, 'loading') : t(locale, 'S01_ctaStart')}
           </Button>
-          <Button variant="ghost" className="w-full text-sm" onClick={onOpenRelativeInvite}>
-            {t(locale, 'S01_ctaRelativeLink')}
-          </Button>
           <PWAInstallButton locale={locale} variant="ghost" className="w-full" />
         </Card>
 
@@ -726,9 +721,13 @@ export function OnboardingWizard({
     reminderEnabled: boolean;
     consentVersion: number;
     ageConfirmed18: true;
+    addressForm: AddressForm;
   }) => Promise<void>;
 }) {
-  const [step, setStep] = useState<'dialect' | 'consent' | 'safety' | 'time'>('dialect');
+  const [step, setStep] = useState<'dialect' | 'address' | 'consent' | 'safety' | 'time'>('dialect');
+  const [addressForm, setAddressFormChoice] = useState<AddressForm | null>(null);
+  // Later steps already speak to the user in the form they picked.
+  setAddressForm(addressForm ?? 'unspecified');
   const [dialect, setDialect] = useState<Dialect>(initialLocale === 'ar' ? 'egyptian' : 'english');
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const [displayName, setDisplayName] = useState(initialName.split(' ')[0] || '');
@@ -740,7 +739,8 @@ export function OnboardingWizard({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
 
-  const stepIndex = step === 'dialect' ? 0 : step === 'consent' ? 1 : step === 'safety' ? 2 : 3;
+  const STEP_ORDER = ['dialect', 'address', 'consent', 'safety', 'time'] as const;
+  const stepIndex = STEP_ORDER.indexOf(step);
 
   const dialects: {
     id: Dialect;
@@ -790,9 +790,9 @@ export function OnboardingWizard({
     <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)] flex items-center justify-center p-5 sm:p-6">
       <div className="max-w-lg w-full space-y-6">
         <div className="flex items-center justify-between">
-          <CheckinProgress current={stepIndex} total={4} locale={locale} />
+          <CheckinProgress current={stepIndex} total={STEP_ORDER.length} locale={locale} />
           <span className="text-xs font-medium text-[var(--mute)] tabular-nums">
-            {stepIndex + 1}/4
+            {stepIndex + 1}/{STEP_ORDER.length}
           </span>
         </div>
 
@@ -873,10 +873,59 @@ export function OnboardingWizard({
               variant="primary"
               className="w-full"
               disabled={!displayName.trim()}
-              onClick={() => setStep('consent')}
+              onClick={() => setStep('address')}
             >
-              {t(locale, 'S04_continue')}
+              {t(locale, 'S04_continue', 'unspecified')}
             </Button>
+          </div>
+        )}
+
+        {step === 'address' && (
+          <div className="space-y-6">
+            <div className="space-y-2">
+              <h1 className="text-[26px] font-bold text-balance">{t(locale, 'S04b_title', 'unspecified')}</h1>
+              <p className="text-sm text-[var(--ink-2)] leading-relaxed">{t(locale, 'S04b_sub')}</p>
+            </div>
+            <div className="grid gap-3" role="radiogroup" aria-label={t(locale, 'S04b_title', 'unspecified')}>
+              {(
+                [
+                  { id: 'female', key: 'S04b_female', soft: 'var(--lavender-soft)', accent: 'var(--lavender)' },
+                  { id: 'male', key: 'S04b_male', soft: 'var(--sky-soft)', accent: 'var(--sky)' },
+                  { id: 'unspecified', key: 'S04b_unspecified', soft: 'var(--sage-soft)', accent: 'var(--sage)' },
+                ] as const
+              ).map((opt) => {
+                const selected = addressForm === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setAddressFormChoice(opt.id)}
+                    style={selected ? { backgroundColor: opt.soft, borderColor: opt.accent } : undefined}
+                    className={`min-h-[56px] px-4 rounded-[18px] border text-start text-[16px] cursor-pointer active:scale-[0.98] transition-all ${
+                      selected ? 'font-semibold' : 'bg-[var(--surface)] border-[var(--line)] hover:border-[var(--primary)]/50'
+                    }`}
+                  >
+                    {t(locale, opt.key, 'unspecified')}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-xs text-[var(--mute)] leading-relaxed">{t(locale, 'S04b_note')}</p>
+            <div className="flex gap-3">
+              <Button variant="secondary" onClick={() => setStep('dialect')}>
+                {t(locale, 'back')}
+              </Button>
+              <Button
+                variant="primary"
+                className="flex-1"
+                disabled={!addressForm}
+                onClick={() => setStep('consent')}
+              >
+                {t(locale, 'S04_continue')}
+              </Button>
+            </div>
           </div>
         )}
 
@@ -937,7 +986,7 @@ export function OnboardingWizard({
             </div>
 
             <div className="flex gap-3">
-              <Button variant="secondary" onClick={() => setStep('dialect')}>
+              <Button variant="secondary" onClick={() => setStep('address')}>
                 {t(locale, 'back')}
               </Button>
               <Button
@@ -1082,6 +1131,7 @@ export function OnboardingWizard({
                     reminderEnabled,
                     consentVersion: CONSENT_VERSION,
                     ageConfirmed18: true,
+                    addressForm: addressForm ?? 'unspecified',
                   });
                 } catch (e) {
                   setSaveError(

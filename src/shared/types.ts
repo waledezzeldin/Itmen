@@ -5,6 +5,13 @@ export type RiskLevel = 0 | 1 | 2 | 3;
 export type ProtocolModuleId = 'mood' | 'depression' | 'anxiety' | 'bipolar' | 'risk';
 export type LoginRole = 'client' | 'doctor' | 'admin';
 
+/**
+ * How the app and the AI address the user grammatically (Arabic is gendered).
+ * 'unspecified' = user preferred not to say; default (masculine) Arabic forms are used
+ * in fixed text and the AI avoids gendered forms where it can.
+ */
+export type AddressForm = 'male' | 'female' | 'unspecified';
+
 export interface AdminMember {
   uid: string;
   displayName: string;
@@ -45,6 +52,8 @@ export interface UserProfile {
   /** User confirmed they are 18+ at sign-up. Required for non-doctor accounts. */
   ageConfirmed18?: boolean;
   ageConfirmedAt?: unknown;
+  /** Chosen after first sign-up; missing on older accounts until they answer. */
+  addressForm?: AddressForm;
   isDoctor: boolean;
   doctorStatus: 'none' | 'pending' | 'verified' | 'rejected';
   theme: 'light' | 'dark';

@@ -22,10 +22,14 @@ Key files: `firestore.rules`, `server.ts`, `src/shared/riskEngine.ts`, `src/shar
 
 AI layer: routes in `server.ts` call only the provider-neutral `AIProvider` from `server/ai/` (`createAIProvider()`), never a vendor SDK directly. Env: `AI_PROVIDER`, `AI_MODEL`, `AI_PAID_TIER` (AI calls are blocked in production until `true`). To add a vendor, implement `server/ai/<vendor>.ts` and add a case in `server/ai/index.ts`.
 
+Arabic address form: clients choose `addressForm` (male / female / unspecified) after sign-up or in Settings. Any new Arabic text that speaks to the user must have a feminine variant: add it to `AR_FEMININE` in `src/shared/i18n.ts` (for `t()` keys), use `byForm(masc, fem)` for inline strings, or `promptArF`/`labelArF` in `questionBank.ts`. The default (masculine) text is also used for "unspecified". The AI routes get `addressForm` for grammar only; it must never affect risk.
+
 Commands: `bun install`, `bun run dev`, `bun run lint` (tsc), `bun run lint:rules`. `firestore.rules` and `DRAFT_firestore.rules` are kept identical.
 
 ## Business model
-Hybrid: users subscribe directly OR their clinic pays. Safety features (help button, safety screen, emergency numbers, red alerts) are always free. Future: recommend verified doctors to users without one.
+**Updated 2026-12-13:** the client pays directly (B2C) is now the main model. Egypt price: 200–250 EGP per month at most (under US$5). Plans are admin-managed in Firestore (`subscriptionPlans`); the starter seed is in `seedStarterSubscriptionPlans()` in `src/lib/repository.ts`. Clinic-paid access may still exist but is no longer the base. `docs/01` and `docs/04` still describe the older B2B2C model (doctor/clinic pays, patient Premium 79–99 EGP) and need updating.
+
+Always free (safety): daily check-in and risk questions, help button, safety screen, emergency numbers, red alerts, adding doctor/relatives, relative tools. Paid: AI free chat beyond a small daily allowance, longer trends, AI reflection, personal reports. Because the price is low, AI cost per user must stay well under the monthly price, so keep per-user AI caps. Future: recommend verified doctors to users without one.
 
 ## Non-negotiable safety rules
 - Final risk = max(rulesLevel, llmLevel). The LLM may raise, never lower.

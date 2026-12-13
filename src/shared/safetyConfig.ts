@@ -36,4 +36,6 @@ export const COUNTRY_META: Record<CountryCode, { nameAr: string; nameEn: string;
 };
 
 export const CONSENT_VERSION = 2;
-export const DAILY_CHAT_CAP = 40;
+// Max user chat messages per day. Kept at 20 so worst-case AI cost (~$3.70/month on
+// gemini-4-hydrogen) stays under the 200–250 EGP subscription. Enforced in the client only.
+export const DAILY_CHAT_CAP = 20;

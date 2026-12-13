@@ -14,6 +14,7 @@ import {
   Medication,
   MedicationMissedReason,
 } from '../shared/types';
+import { byForm } from '../shared/i18n';
 import {
   buildLogEntry,
   formatDose,
@@ -376,8 +377,11 @@ export function PatientMedicationsCard({
 
       <p className="text-[11px] text-[var(--mute)]">
         {locale === 'ar'
-          ? 'لا تغيّر أو توقف جرعة أي دواء من تلقاء نفسك — أي تعديل يتم فقط بناءً على خطة طبيبك.'
-          : 'Do not change or stop any dose on your own — follow your doctor’s prescribed plan.'}
+          ? byForm(
+              'لا تغيّر أو توقف جرعة أي دواء من تلقاء نفسك — أي تعديل يتم فقط بناءً على خطة طبيبك.',
+              'لا تغيّري أو توقفي جرعة أي دواء من تلقاء نفسك — أي تعديل يتم فقط بناءً على خطة طبيبك.'
+            )
+          : 'Do not change or stop any dose on your own — follow your doctor’s medication plan.'}
       </p>
     </Card>
   );

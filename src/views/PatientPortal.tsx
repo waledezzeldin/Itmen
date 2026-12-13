@@ -33,10 +33,10 @@ import {
   Users,
 } from 'lucide-react';
 import { DAILY_CHAT_CAP } from '../shared/safetyConfig';
-import { QuestionDef, selectQuestions } from '../shared/questionBank';
+import { labelArFor, promptArFor, QuestionDef, selectQuestions } from '../shared/questionBank';
 import { assessRiskRules, combineRisk, scoreAssessment } from '../shared/riskEngine';
 import { evaluatePatientEntitlement } from '../shared/subscription';
-import { t } from '../shared/i18n';
+import { byForm, t } from '../shared/i18n';
 import {
   CareInvite,
   CareLink,
@@ -52,6 +52,7 @@ import {
   MedicationMissedReason,
   PatientSubscription,
   PaymentMethod,
+  AddressForm,
   PaymentRecord,
   PlatformConfig,
   RelativeAlertNotice,
@@ -286,11 +287,26 @@ export function PatientPortal({
     [profile, platformConfig, mySubscription, myPayments, doctorActivePatientsCount, isAdmin]
   );
 
+  // Relatives use the same client UI, but relative tools (invite code, pre-visit
+  // report, safety alerts) never need a subscription. A user who only supports
+  // someone and has no tracking of their own is treated as "supporter only":
+  // no trial countdown, no subscription gate, and Home opens on their relatives.
+  const isSupporter = linksAsMember.some((l) => l.type === 'relative' && l.status === 'active');
+  const hasOwnTracking = checkins.some((c) => !c.missed);
+  const supporterOnly = isSupporter && !hasOwnTracking;
+
+  useEffect(() => {
+    if (isSupporter && (supporterOnly || entitlement.requiresSubscription)) {
+      setHomeSegment('supporting');
+    }
+    // Runs only when supporter status first appears; afterwards the user's own toggle wins.
+  }, [isSupporter]);
+
   const openGatedFeature = (target: () => void) => {
     if (entitlement.requiresSubscription) {
       showToast(
         locale === 'ar'
-          ? 'انتهت الفترة التجريبية — اختر باقة للمتابعة'
+          ? byForm('انتهت الفترة التجريبية — اختر باقة للمتابعة', 'انتهت الفترة التجريبية — اختاري باقة للمتابعة')
           : 'Free trial ended — please subscribe to continue'
       );
       setSubMode('subscription');
@@ -504,7 +520,10 @@ export function PatientPortal({
       } else {
         setChatError(
           locale === 'ar'
-            ? 'تعذّر وصول رد المساعد الذكي حاليًا بسبب بطء الاتصال أو خطأ مؤقت. رسالتك محفوظة ويمكنك إعادة المحاولة، ولو محتاج دعم فوري زرار «محتاج مساعدة؟» فوق دايمًا.'
+            ? byForm(
+                'تعذّر وصول رد المساعد الذكي حاليًا بسبب بطء الاتصال أو خطأ مؤقت. رسالتك محفوظة ويمكنك إعادة المحاولة، ولو محتاج دعم فوري زرار «محتاج مساعدة؟» فوق دايمًا.',
+                'تعذّر وصول رد المساعد الذكي حاليًا بسبب بطء الاتصال أو خطأ مؤقت. رسالتك محفوظة ويمكنك إعادة المحاولة، ولو محتاجة دعم فوري زرار «محتاجة مساعدة؟» فوق دايمًا.'
+              )
             : 'The assistant reply could not be loaded right now due to a temporary connection issue. Your message is saved — you can retry, or tap "Need help?" above anytime.'
         );
         setLastFailedPrompt(raw);
@@ -602,10 +621,10 @@ export function PatientPortal({
           <h2 className="text-[24px] font-semibold leading-snug">
             {qIdx === 0
               ? locale === 'ar'
-                ? `عامل إيه النهارده يا ${profile.displayName}؟`
+                ? `${byForm('عامل', 'عاملة')} إيه النهارده يا ${profile.displayName}؟`
                 : `How are you feeling today, ${profile.displayName}?`
               : locale === 'ar'
-              ? currentQ.promptAr
+              ? promptArFor(currentQ)
               : currentQ.promptEn}
           </h2>
 
@@ -615,7 +634,7 @@ export function PatientPortal({
               value={answers.find((a) => a.questionId === currentQ.id)?.value as number | undefined}
               locale={locale}
               onSelect={(opt) =>
-                recordAnswerAndAdvance(opt.value, locale === 'ar' ? opt.labelAr : opt.labelEn, true)
+                recordAnswerAndAdvance(opt.value, locale === 'ar' ? labelArFor(opt) : opt.labelEn, true)
               }
             />
           )}
@@ -671,7 +690,7 @@ export function PatientPortal({
                     if (currentQ.id === 'med_adherence' && opt.value === 0 && dueYesterday.length > 0) {
                       recordAnswerAndAdvance(
                         opt.value,
-                        locale === 'ar' ? opt.labelAr : opt.labelEn,
+                        locale === 'ar' ? labelArFor(opt) : opt.labelEn,
                         false
                       );
                       return;
@@ -681,7 +700,7 @@ export function PatientPortal({
                     }
                     recordAnswerAndAdvance(
                       opt.value,
-                      locale === 'ar' ? opt.labelAr : opt.labelEn,
+                      locale === 'ar' ? labelArFor(opt) : opt.labelEn,
                       true
                     );
                   }}
@@ -913,7 +932,7 @@ export function PatientPortal({
               </div>
               <p className="text-sm text-[var(--mute)]">
                 {locale === 'ar'
-                  ? 'المساحة دي ليك لو حابب تحكي عن يومك.'
+                  ? byForm('المساحة دي ليك لو حابب تحكي عن يومك.', 'المساحة دي ليكي لو حابة تحكي عن يومك.')
                   : 'This space is yours whenever you want to reflect on your day.'}
               </p>
             </div>
@@ -962,7 +981,10 @@ export function PatientPortal({
           <Card className="mb-3 border-[var(--warm)] space-y-3">
             <p className="text-sm font-medium">
               {locale === 'ar'
-                ? 'اللي بتقوله مهم، وأنا عايز أطمّن عليك. هل في أفكار إنك تأذي نفسك؟'
+                ? byForm(
+                    'اللي بتقوله مهم، وأنا عايز أطمّن عليك. هل في أفكار إنك تأذي نفسك؟',
+                    'اللي بتقوليه مهم، وأنا عايز أطمّن عليكي. هل في أفكار إنك تأذي نفسك؟'
+                  )
                 : 'What you shared matters, and I want to check on your safety. Are you having thoughts of hurting yourself?'}
             </p>
             <div className="flex gap-2">
@@ -1033,7 +1055,7 @@ export function PatientPortal({
           >
             <BackIcon locale={locale} />
           </button>
-          <h2 className="text-2xl font-bold">{locale === 'ar' ? 'تحب تضيف مين؟' : 'Who would you like to add?'}</h2>
+          <h2 className="text-2xl font-bold">{locale === 'ar' ? byForm('تحب تضيف مين؟', 'تحبي تضيفي مين؟') : 'Who would you like to add?'}</h2>
         </div>
 
         <Card className="space-y-4">
@@ -1093,7 +1115,10 @@ export function PatientPortal({
           ) : (
             <p className="text-sm text-[var(--ink-2)] leading-relaxed">
               {locale === 'ar'
-                ? 'الدكتور هيشوف إجاباتك وملخص كلامك (لو وافقت) ويقدر يحدد ميعاد جلستك الجاية.'
+                ? byForm(
+                    'الدكتور هيشوف إجاباتك وملخص كلامك (لو وافقت) ويقدر يحدد ميعاد جلستك الجاية.',
+                    'الدكتور هيشوف إجاباتك وملخص كلامك (لو وافقتي) ويقدر يحدد ميعاد جلستك الجاية.'
+                  )
                 : 'Your doctor will see your check-ins and summaries (per your consent settings) and schedule visits.'}
             </p>
           )}
@@ -1118,7 +1143,7 @@ export function PatientPortal({
               await onReload();
             }}
           >
-            {locale === 'ar' ? 'اعمل كود الدعوة' : 'Generate invite code'}
+            {locale === 'ar' ? byForm('اعمل كود الدعوة', 'اعملي كود الدعوة') : 'Generate invite code'}
           </Button>
         </Card>
       </div>
@@ -1137,7 +1162,7 @@ export function PatientPortal({
           >
             <BackIcon locale={locale} />
           </button>
-          <h2 className="text-xl font-bold">{locale === 'ar' ? 'ابعت الدعوة' : 'Share invite'}</h2>
+          <h2 className="text-xl font-bold">{locale === 'ar' ? byForm('ابعت الدعوة', 'ابعتي الدعوة') : 'Share invite'}</h2>
           <div className="w-11" />
         </div>
 
@@ -1577,7 +1602,9 @@ export function PatientPortal({
               : 'Deleting your account is irreversible and removes your check-ins and care-circle links.'}
           </p>
           <label className="block text-sm font-medium">
-            {locale === 'ar' ? `اكتب "${requiredWord}" للتأكيد:` : `Type "${requiredWord}" to confirm:`}
+            {locale === 'ar'
+              ? byForm(`اكتب "${requiredWord}" للتأكيد:`, `اكتبي "${requiredWord}" للتأكيد:`)
+              : `Type "${requiredWord}" to confirm:`}
           </label>
           <input
             type="text"
@@ -1614,6 +1641,29 @@ export function PatientPortal({
       {/* TAB: HOME (S09 / S10) */}
       {tab === 'home' && (
         <div className="space-y-6">
+          {!profile.addressForm && (
+            <Card className="space-y-3 border-[var(--lavender)]/40 bg-[var(--lavender-soft)]/30">
+              <div className="space-y-1">
+                <h2 className="text-lg font-bold">{t(locale, 'S04b_title', 'unspecified')}</h2>
+                <p className="text-sm text-[var(--ink-2)] leading-relaxed">{t(locale, 'S04b_sub')}</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(['female', 'male', 'unspecified'] as const).map((f) => (
+                  <Button
+                    key={f}
+                    variant="secondary"
+                    onClick={() => onUpdateProfile({ addressForm: f })}
+                  >
+                    {t(
+                      locale,
+                      f === 'female' ? 'S04b_female' : f === 'male' ? 'S04b_male' : 'S04b_unspecified',
+                      'unspecified'
+                    )}
+                  </Button>
+                ))}
+              </div>
+            </Card>
+          )}
           {linksAsMember.filter((l) => l.type === 'relative' && l.status === 'active').length > 0 && (
             <div className="inline-flex p-1 rounded-[14px] bg-[var(--surface)] border border-[var(--line)]">
               <button
@@ -1679,8 +1729,8 @@ export function PatientPortal({
                 </Card>
               )}
 
-              {/* Active Free Trial Notice Strip */}
-              {entitlement.status === 'active_trial' && (
+              {/* Active Free Trial Notice Strip (not shown to supporter-only relatives) */}
+              {entitlement.status === 'active_trial' && !supporterOnly && (
                 <Card className="py-3 px-4 border-[var(--sky)]/35 bg-[var(--sky-soft)]/35 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 text-sm">
                     <Clock className="w-4 h-4 text-[var(--sky)] shrink-0" strokeWidth={1.85} />
@@ -1700,8 +1750,26 @@ export function PatientPortal({
                 </Card>
               )}
 
-              {/* Trial Expired -> Mandated Subscription Gate */}
-              {entitlement.requiresSubscription ? (
+              {/* Supporter-only relative whose trial ended: no paywall, just an optional offer */}
+              {supporterOnly && entitlement.requiresSubscription ? (
+                <Card className="space-y-4 border-[var(--sage)]/45 bg-[var(--sage-soft)]/30">
+                  <div className="space-y-1">
+                    <h2 className="text-xl font-bold">{t(locale, 'S09_supporterFreeTitle')}</h2>
+                    <p className="text-sm text-[var(--ink-2)] leading-relaxed">
+                      {t(locale, 'S09_supporterFreeBody')}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-3">
+                    <Button variant="primary" onClick={() => setHomeSegment('supporting')}>
+                      {t(locale, 'S09_supporterOpen')}
+                    </Button>
+                    <Button variant="secondary" onClick={() => setSubMode('subscription')}>
+                      {t(locale, 'S09_trackMyself')}
+                    </Button>
+                  </div>
+                </Card>
+              ) : /* Trial Expired -> Mandated Subscription Gate */
+              entitlement.requiresSubscription ? (
                 <Card className="space-y-4 border-[var(--warm)]/45 bg-[var(--warm-soft)]/25">
                   <div className="flex items-start gap-3.5">
                     <div className="w-12 h-12 rounded-[16px] bg-[var(--warm-soft)] text-[var(--warm)] flex items-center justify-center shrink-0">
@@ -1723,7 +1791,10 @@ export function PatientPortal({
                             ? 'وصلنا طلب الدفع الخاص بك. فور تأكيده من الإدارة ستعود متابعتك اليومية والمحادثة للعمل تلقائيًا.'
                             : 'Your payment request is under admin review. Daily check-ins and AI chat resume as soon as it is confirmed.'
                           : locale === 'ar'
-                          ? `انتهت فترة التجربة المجانية (${entitlement.trialDaysTotal} يوم). اشترك في باقة شهرية أو لعدة شهور للاستمرار في المتابعة اليومية والشات الذكي.`
+                          ? byForm(
+                              `انتهت فترة التجربة المجانية (${entitlement.trialDaysTotal} يوم). اشترك في باقة شهرية أو لعدة شهور للاستمرار في المتابعة اليومية والشات الذكي.`,
+                              `انتهت فترة التجربة المجانية (${entitlement.trialDaysTotal} يوم). اشتركي في باقة شهرية أو لعدة شهور للاستمرار في المتابعة اليومية والشات الذكي.`
+                            )
                           : `Your ${entitlement.trialDaysTotal}-day free trial has ended. Choose an Admin-managed monthly or multi-month plan to continue check-ins and AI support.`}
                       </p>
                     </div>
@@ -1737,7 +1808,7 @@ export function PatientPortal({
                             ? 'متابعة حالة الطلب / الباقات'
                             : 'View Request & Plans'
                           : locale === 'ar'
-                          ? 'اختر باقة الاشتراك الآن'
+                          ? byForm('اختر باقة الاشتراك الآن', 'اختاري باقة الاشتراك الآن')
                           : 'Choose Subscription Plan'}
                       </span>
                     </Button>
@@ -1845,7 +1916,7 @@ export function PatientPortal({
                             {locale === 'ar' ? 'فضفض شوية' : 'Talk freely'}
                           </div>
                           <div className="text-xs text-[var(--ink-2)]">
-                            {locale === 'ar' ? 'مساحة هادية ليك' : 'A quiet space'}
+                            {locale === 'ar' ? byForm('مساحة هادية ليك', 'مساحة هادية ليكي') : 'A quiet space'}
                           </div>
                         </div>
                       </button>
@@ -1870,7 +1941,7 @@ export function PatientPortal({
                       </button>
                     </div>
 
-                {/* Daily Prescribed Medications Checklist & Taper Status */}
+                {/* Daily checklist from the doctor's medication plan & taper status */}
                 <PatientMedicationsCard
                   locale={locale}
                   medications={medications}
@@ -2467,6 +2538,19 @@ export function PatientPortal({
                   ? 'داكن'
                   : 'Dark'}
               </Button>
+            </div>
+            <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--line)]">
+              <span className="font-medium">{t(locale, 'S04b_settingsLabel')}</span>
+              <select
+                value={profile.addressForm ?? ''}
+                onChange={(e) => onUpdateProfile({ addressForm: e.target.value as AddressForm })}
+                className="min-h-[44px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+              >
+                {!profile.addressForm && <option value="" disabled>—</option>}
+                <option value="female">{t(locale, 'S04b_female', 'unspecified')}</option>
+                <option value="male">{t(locale, 'S04b_male', 'unspecified')}</option>
+                <option value="unspecified">{t(locale, 'S04b_unspecified', 'unspecified')}</option>
+              </select>
             </div>
             <div className="flex items-center justify-between pt-3 border-t border-[var(--line)]">
               <span className="font-medium">{locale === 'ar' ? 'البلد' : 'Country'}</span>

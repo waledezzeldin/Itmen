@@ -350,14 +350,14 @@ export function DoctorMedicationsPanel({
             <Pill className="w-5 h-5 text-[var(--primary)]" strokeWidth={1.85} />
             <span>
               {locale === 'ar'
-                ? 'خطة الأدوية والتخفيف التدريجي'
-                : 'Medications, Dosing & Taper Plans'}
+                ? 'خطة الأدوية من الطبيب'
+                : "Doctor's Medication Plan"}
             </span>
           </h2>
           <p className="text-xs text-[var(--mute)] mt-0.5">
             {locale === 'ar'
-              ? 'حدد الدواء والجرعة الدقيقة، وتابع أي دواء فوّته المريض، أو أنشئ خطة تخفيف تدريجي بالتواريخ حتى الإيقاف الكامل.'
-              : 'Prescribe exact doses, track which specific medications were missed, or schedule date-based gradual tapers until discontinuation.'}
+              ? 'سجّل الأدوية والجرعات اللي قررتها للمريض، وتابع أي دواء فاته، أو سجّل خطة التخفيف التدريجي اللي حددتها بالتواريخ.'
+              : 'Record the medications and doses you have decided on, track which ones were missed, or record the date-based taper plan you set.'}
           </p>
         </div>
 
@@ -425,8 +425,8 @@ export function DoctorMedicationsPanel({
                   ? `تعديل الدواء: ${editingMed.name}`
                   : `Edit Medication: ${editingMed.name}`
                 : locale === 'ar'
-                ? 'إضافة دواء جديد للمريض'
-                : 'Prescribe New Medication'}
+                ? 'إضافة دواء لخطة الطبيب'
+                : "Add to Doctor's Medication Plan"}
             </h3>
             <Button variant="ghost" onClick={() => setShowForm(false)}>
               {locale === 'ar' ? 'إغلاق' : 'Close'}
@@ -970,8 +970,8 @@ export function DoctorMedicationsPanel({
           <Pill className="w-8 h-8 text-[var(--mute)] mx-auto opacity-60" strokeWidth={1.75} />
           <p className="text-sm text-[var(--mute)]">
             {locale === 'ar'
-              ? 'لم يتم وصف أي أدوية لهذا المريض بعد. اضغط «إضافة دواء جديد» لبدء التتبع.'
-              : 'No medications prescribed yet. Click Add Medication to start dose and adherence tracking.'}
+              ? 'خطة الأدوية فاضية لحد دلوقتي. اضغط «إضافة دواء» لبدء تتبع الجرعات والالتزام.'
+              : "The doctor's medication plan is empty. Click Add Medication to start dose and adherence tracking."}
           </p>
         </Card>
       ) : (

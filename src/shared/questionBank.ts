@@ -1,10 +1,13 @@
 import { DailyCheckin, ProtocolModuleId } from './types';
+import { byForm } from './i18n';
 
 export type QuestionKind = 'answer_scale' | 'number_stepper' | 'choice_list' | 'text_answer';
 
 export interface ScaleOption {
   value: number;
   labelAr: string;
+  /** Feminine Arabic label, only where the wording changes. */
+  labelArF?: string;
   labelEn: string;
 }
 
@@ -15,6 +18,8 @@ export interface QuestionDef {
   periodLabelAr?: string;
   periodLabelEn?: string;
   promptAr: string;
+  /** Feminine Arabic prompt, only where the wording changes (same meaning). */
+  promptArF?: string;
   promptEn: string;
   options?: ScaleOption[];
 }
@@ -45,6 +50,7 @@ export const QUESTION_BANK: Record<string, QuestionDef> = {
     module: 'mood',
     kind: 'answer_scale',
     promptAr: 'عامل إيه النهارده؟',
+    promptArF: 'عاملة إيه النهارده؟',
     promptEn: 'How are you feeling today?',
     options: MOOD_SCALE_OPTIONS,
   },
@@ -53,6 +59,7 @@ export const QUESTION_BANK: Record<string, QuestionDef> = {
     module: 'mood',
     kind: 'number_stepper',
     promptAr: 'نمت كام ساعة امبارح؟',
+    promptArF: 'نمتي كام ساعة امبارح؟',
     promptEn: 'How many hours did you sleep last night?',
   },
   energy_daily: {
@@ -68,6 +75,7 @@ export const QUESTION_BANK: Record<string, QuestionDef> = {
     module: 'mood',
     kind: 'choice_list',
     promptAr: 'خدت دواك في ميعاده امبارح؟',
+    promptArF: 'خدتي دواكي في ميعاده امبارح؟',
     promptEn: 'Did you take your medication as scheduled yesterday?',
     options: [
       { value: 1, labelAr: 'أيوه، خدته في ميعاده', labelEn: 'Yes, taken on schedule' },
@@ -82,6 +90,7 @@ export const QUESTION_BANK: Record<string, QuestionDef> = {
     periodLabelAr: 'النهارده…',
     periodLabelEn: 'Today…',
     promptAr: 'حسيت بقلة اهتمام أو إنك مش مستمتع بالحاجات اللي بتعملها النهارده؟',
+    promptArF: 'حسيتي بقلة اهتمام أو إنك مش مستمتعة بالحاجات اللي بتعمليها النهارده؟',
     promptEn: 'Did you feel little interest or pleasure in doing things today?',
     options: DAILY_INTENSITY_OPTIONS,
   },
@@ -92,6 +101,7 @@ export const QUESTION_BANK: Record<string, QuestionDef> = {
     periodLabelAr: 'النهارده…',
     periodLabelEn: 'Today…',
     promptAr: 'حسيت بعصبية أو قلق أو توتر زيادة النهارده؟',
+    promptArF: 'حسيتي بعصبية أو قلق أو توتر زيادة النهارده؟',
     promptEn: 'Did you feel nervous, anxious, or on edge today?',
     options: DAILY_INTENSITY_OPTIONS,
   },
@@ -100,12 +110,13 @@ export const QUESTION_BANK: Record<string, QuestionDef> = {
     module: 'bipolar',
     kind: 'choice_list',
     promptAr: 'هل حاسس بنشاط أو سرعة كلام أكتر من العادي بكتير؟',
+    promptArF: 'هل حاسة بنشاط أو سرعة كلام أكتر من العادي بكتير؟',
     promptEn: 'Are you feeling unusually energized, restless, or talking faster than usual?',
     options: [
       { value: 0, labelAr: 'زي العادي', labelEn: 'Same as usual' },
       { value: 1, labelAr: 'أكتر شوية', labelEn: 'Slightly more than usual' },
       { value: 2, labelAr: 'أكتر بشكل واضح', labelEn: 'Noticeably more than usual' },
-      { value: 3, labelAr: 'أكتر بكتير ومش قادر أهدى', labelEn: 'Much more and hard to slow down' },
+      { value: 3, labelAr: 'أكتر بكتير ومش قادر أهدى', labelArF: 'أكتر بكتير ومش قادرة أهدى', labelEn: 'Much more and hard to slow down' },
     ],
   },
   cssrs_intent: {
@@ -173,6 +184,8 @@ export function selectQuestions(
 export interface RelativeQuestionDef {
   id: string;
   promptAr: string;
+  /** Feminine form addressing a female relative (the subject stays third person). */
+  promptArF?: string;
   promptEn: string;
   options: { value: string; score: number; labelAr: string; labelEn: string }[];
 }
@@ -192,6 +205,7 @@ export const RELATIVE_PRE_SESSION_QUESTIONS: RelativeQuestionDef[] = [
   {
     id: 'rel_mood_swings',
     promptAr: 'هل لاحظت تقلبات مزاج حادة أو عصبية زيادة؟',
+    promptArF: 'هل لاحظتي تقلبات مزاج حادة أو عصبية زيادة؟',
     promptEn: 'Have you noticed sharp mood swings or increased irritability?',
     options: [
       { value: 'none', score: 0, labelAr: 'لأ، مستقر تقريبًا', labelEn: 'No, mostly steady' },
@@ -222,6 +236,7 @@ export const RELATIVE_PRE_SESSION_QUESTIONS: RelativeQuestionDef[] = [
   {
     id: 'rel_worrying_behavior',
     promptAr: 'هل سمعت أو شفت أي كلام عن إيذاء النفس أو تصرف مقلق جدًا؟',
+    promptArF: 'هل سمعتي أو شفتي أي كلام عن إيذاء النفس أو تصرف مقلق جدًا؟',
     promptEn: 'Have you heard or noticed any talk of self-harm or very concerning behavior?',
     options: [
       { value: 'no', score: 0, labelAr: 'لأ', labelEn: 'No' },
@@ -240,3 +255,13 @@ export const CONCERN_CHIPS = [
   { id: 'isolated', labelAr: 'منعزل', labelEn: 'Withdrawn / isolated', riskWeight: 1 },
   { id: 'other', labelAr: 'حاجة تانية', labelEn: 'Something else', riskWeight: 0 },
 ];
+
+/** Arabic prompt in the signed-in user's address form. */
+export function promptArFor(q: { promptAr: string; promptArF?: string }): string {
+  return byForm(q.promptAr, q.promptArF);
+}
+
+/** Arabic option label in the signed-in user's address form. */
+export function labelArFor(o: { labelAr: string; labelArF?: string }): string {
+  return byForm(o.labelAr, o.labelArF);
+}

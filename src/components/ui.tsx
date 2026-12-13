@@ -1,7 +1,7 @@
 import React from 'react';
 import { LifeBuoy, Minus, Plus, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Locale, RiskLevel } from '../shared/types';
-import { ScaleOption } from '../shared/questionBank';
+import { labelArFor, ScaleOption } from '../shared/questionBank';
 import { t } from '../shared/i18n';
 
 // C04 Button
@@ -191,7 +191,7 @@ export function AnswerScale({
             >
               <NeutralLevelIcon level={opt.value} />
             </span>
-            <span className="text-[17px]">{locale === 'ar' ? opt.labelAr : opt.labelEn}</span>
+            <span className="text-[17px]">{locale === 'ar' ? labelArFor(opt) : opt.labelEn}</span>
           </button>
         );
       })}
@@ -308,7 +308,7 @@ export function ChoiceList({
             }`}
           >
             <span className="text-[17px] leading-snug">
-              {locale === 'ar' ? opt.labelAr : opt.labelEn}
+              {locale === 'ar' ? labelArFor(opt) : opt.labelEn}
             </span>
             <span
               className="w-5 h-5 rounded-full border-2 shrink-0 flex items-center justify-center transition-colors"

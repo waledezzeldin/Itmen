@@ -13,6 +13,33 @@ const PORT = Number(process.env.PORT) || 3000;
 // All LLM access goes through this provider so the vendor can be swapped.
 const ai = createAIProvider();
 
+type AddressForm = 'male' | 'female' | 'unspecified';
+
+function parseAddressForm(value: unknown): AddressForm {
+  return value === 'male' || value === 'female' ? value : 'unspecified';
+}
+
+/**
+ * Grammatical gender for addressing the user (Arabic is gendered). This is the
+ * user's own choice from sign-up/Settings, used ONLY for wording — it must never
+ * influence risk assessment. It is not identifying, so it may be sent to the LLM.
+ */
+function addressInstruction(form: AddressForm, dialect: string): string {
+  const shared =
+    'Use this ONLY for grammar. It must not change the risk assessment, the content, or the tone. Never comment on or ask about the user’s gender.';
+  if (dialect === 'english') {
+    return `Address the user in plain, gender-neutral English. ${shared}`;
+  }
+  switch (form) {
+    case 'female':
+      return `The user chose to be addressed in the feminine. Use feminine second-person Arabic forms consistently in the chosen dialect (e.g. Egyptian: إنتِ، عاملة، حاسة، تقدري، كلّمي، ليكي، عليكي). ${shared}`;
+    case 'male':
+      return `The user chose to be addressed in the masculine. Use masculine second-person Arabic forms consistently in the chosen dialect (e.g. Egyptian: إنتَ، عامل، حاسس، تقدر، كلّم، ليك، عليك). ${shared}`;
+    default:
+      return `The user preferred not to state how to be addressed. Prefer gender-neutral Arabic phrasing (rephrase to avoid gendered verbs and adjectives where natural). If a gendered form cannot be avoided, use the masculine form as the default Arabic convention. Never guess the user's gender from their words. ${shared}`;
+  }
+}
+
 function dialectInstruction(dialect: string): string {
   switch (dialect) {
     case 'egyptian':
@@ -35,12 +62,14 @@ async function startServer() {
   app.post('/api/agent/checkin-reflection', async (req, res) => {
     try {
       const { dialect = 'egyptian', mood, sleepHours, medicationTaken, riskLevel } = req.body ?? {};
+      const addressForm = parseAddressForm(req.body?.addressForm);
       if (!ai.available) {
         return res.status(503).json({ error: ai.unavailableReason });
       }
 
       const systemInstruction = `You are Itmen (اطمّن), a supportive non-clinical mental health follow-up companion.
 ${dialectInstruction(dialect)}
+${addressInstruction(addressForm, dialect)}
 Rules:
 - Never diagnose, never mention clinical scores (PHQ/GAD/ASRM), never advise changing medication.
 - Never use forbidden words like "مريض", "مرض", "اضطراب", "فشلت", "patient", "disorder".
@@ -74,6 +103,7 @@ Rules:
         ruleRiskLevel = 0,
         mode = 'chat',
       } = req.body ?? {};
+      const addressForm = parseAddressForm(req.body?.addressForm);
 
       if (typeof message !== 'string' || !message.trim()) {
         return res.status(400).json({ error: 'Message text is required.' });
@@ -90,6 +120,7 @@ Rules:
 
       const systemInstruction = `You are Itmen (اطمّن), an empathetic mental health follow-up agent.
 ${dialectInstruction(dialect)}
+${addressInstruction(addressForm, dialect)}
 You MUST perform TWO tasks on the de-identified user input and return JSON matching the schema:
 1. assess_risk_llm: Evaluate implicit or explicit self-harm, severe mania, hopelessness, or crisis risk (0 = none, 1 = mild distress/yellow, 2 = significant concern/orange, 3 = suicidal intent/self-harm/red). Notice indirect Arabic phrasing (e.g. "نفسي انام وما اقومش", "تعبت من كل حاجة ومفيش فايدة", "عايز اختفي").
 2. reply: Write a warm, reflective, concise response (2-3 sentences max).
@@ -178,12 +209,15 @@ ${message.slice(0, 2000)}`;
   app.post('/api/agent/relative-concern', async (req, res) => {
     try {
       const { dialect = 'egyptian', chips = [], text = '' } = req.body ?? {};
+      const addressForm = parseAddressForm(req.body?.addressForm);
       if (!ai.available) {
         return res.status(503).json({ error: ai.unavailableReason });
       }
 
       const systemInstruction = `You are Itmen (اطمّن) receiving a concern report from a trusted family member.
 ${dialectInstruction(dialect)}
+Addressing the family member (guidanceToRelative): ${addressInstruction(addressForm, dialect)}
+Refer to the person they support without assuming that person's gender where possible.
 PRIVACY RULE: Never reveal or guess the subject's private check-ins or risk score to the relative.
 Return JSON:
 - riskLevel: 0..3 based on the relative's description (3 if mentioning suicide/self-harm/death or acute danger, 2 if severe mania/no sleep for days/stopped meds with agitation, 1 if moderate worry).
@@ -256,7 +290,7 @@ STRICT RULES:
 - Do NOT prescribe, diagnose, or suggest changing medication doses; suggest 3-4 focused session discussion questions.`;
 
       const prompt = `Active protocol modules: ${JSON.stringify(protocolIds)}
-Prescribed medications & taper schedules: ${JSON.stringify(medications.slice(0, 15))}
+Doctor's medication plan & taper schedules (as recorded by the doctor): ${JSON.stringify(medications.slice(0, 15))}
 Daily medication adherence logs (missed meds & reasons): ${JSON.stringify(medicationLogs.slice(0, 14))}
 Recent check-ins (de-identified): ${JSON.stringify(checkins.slice(0, 14))}
 Alerts: ${JSON.stringify(alerts.slice(0, 10))}

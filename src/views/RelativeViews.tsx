@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { ShieldAlert, CheckCircle2, HeartHandshake, Calendar, AlertCircle } from 'lucide-react';
 import { BUNDLED_SAFETY_CONFIG } from '../shared/safetyConfig';
-import { CONCERN_CHIPS, RELATIVE_PRE_SESSION_QUESTIONS } from '../shared/questionBank';
-import { t } from '../shared/i18n';
+import { CONCERN_CHIPS, promptArFor, RELATIVE_PRE_SESSION_QUESTIONS } from '../shared/questionBank';
+import { t, byForm } from '../shared/i18n';
 import {
   CareLink,
   CountryCode,
@@ -98,7 +98,7 @@ export function RelativePortal({
               <span>
                 2.{' '}
                 {locale === 'ar'
-                  ? 'لو مش بيرد أو في خطر، كلّم الطوارئ'
+                  ? byForm('لو مش بيرد أو في خطر، كلّم الطوارئ', 'لو مش بيرد أو في خطر، كلّمي الطوارئ')
                   : 'If unreachable or in danger, call emergency'}
               </span>
               <a
@@ -110,7 +110,7 @@ export function RelativePortal({
               </a>
             </li>
             <li className="p-3.5 rounded-[14px] bg-[var(--surface)] border border-[var(--line)]">
-              3. {locale === 'ar' ? 'خليك معاه لحد ما يهدى أو يوصل لدعم' : 'Stay with them until support is reached'}
+              3. {locale === 'ar' ? byForm('خليك معاه لحد ما يهدى أو يوصل لدعم', 'خليكي معاه لحد ما يهدى أو يوصل لدعم') : 'Stay with them until support is reached'}
             </li>
           </ol>
 
@@ -169,7 +169,7 @@ export function RelativePortal({
               {selectedLink.subjectName} · {locale === 'ar' ? 'تقرير ما قبل الجلسة' : 'Pre-session observer report'}
             </p>
             <h2 className="text-2xl font-semibold leading-snug text-balance">
-              {locale === 'ar' ? currentQ.promptAr : currentQ.promptEn}
+              {locale === 'ar' ? promptArFor(currentQ) : currentQ.promptEn}
             </h2>
             <div className="space-y-3">
               {currentQ.options.map((opt, idx) => {
@@ -183,7 +183,7 @@ export function RelativePortal({
                       const next = answers.filter((a) => a.questionId !== currentQ.id);
                       next.push({
                         questionId: currentQ.id,
-                        label: locale === 'ar' ? currentQ.promptAr : currentQ.promptEn,
+                        label: locale === 'ar' ? promptArFor(currentQ) : currentQ.promptEn,
                         value: locale === 'ar' ? opt.labelAr : opt.labelEn,
                         score: opt.score,
                       });
@@ -206,7 +206,7 @@ export function RelativePortal({
         ) : (
           <div className="space-y-5">
             <h2 className="text-2xl font-semibold text-balance">
-              {locale === 'ar' ? 'في حاجة عايز الدكتور يعرفها؟' : 'Anything else you want the doctor to know?'}
+              {locale === 'ar' ? byForm('في حاجة عايز الدكتور يعرفها؟', 'في حاجة عايزة الدكتور يعرفها؟') : 'Anything else you want the doctor to know?'}
             </h2>
             <p className="text-sm text-[var(--mute)]">
               {locale === 'ar'
@@ -218,7 +218,7 @@ export function RelativePortal({
               value={openNote}
               onChange={(e) => setOpenNote(e.target.value)}
               maxLength={1500}
-              placeholder={locale === 'ar' ? 'اكتب ملاحظاتك باختصار…' : 'Write any brief observations…'}
+              placeholder={locale === 'ar' ? byForm('اكتب ملاحظاتك باختصار…', 'اكتبي ملاحظاتك باختصار…') : 'Write any brief observations…'}
               className="w-full p-4 rounded-[18px] border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]"
             />
             <Button
@@ -253,7 +253,7 @@ export function RelativePortal({
                 }
               }}
             >
-              {submitting ? t(locale, 'loading') : locale === 'ar' ? 'ابعت للدكتور' : 'Send to doctor'}
+              {submitting ? t(locale, 'loading') : locale === 'ar' ? byForm('ابعت للدكتور', 'ابعتي للدكتور') : 'Send to doctor'}
             </Button>
           </div>
         )}
@@ -311,7 +311,7 @@ export function RelativePortal({
 
         <div className="flex items-center justify-between p-4 rounded-[16px] bg-[var(--danger)]/10 border border-[var(--danger)]/30 text-sm">
           <span className="text-[var(--ink)]">
-            {locale === 'ar' ? 'لو في خطر دلوقتي، كلّم الطوارئ' : 'If in immediate danger, call emergency'}
+            {locale === 'ar' ? byForm('لو في خطر دلوقتي، كلّم الطوارئ', 'لو في خطر دلوقتي، كلّمي الطوارئ') : 'If in immediate danger, call emergency'}
           </span>
           <a href={`tel:${cfg.emergencyAmbulance}`} className="font-code font-bold text-[var(--danger)]" dir="ltr">
             {cfg.emergencyAmbulance}
@@ -355,7 +355,7 @@ export function RelativePortal({
             }
           }}
         >
-          {submitting ? t(locale, 'loading') : locale === 'ar' ? 'ابعت البلاغ للدكتور' : 'Send concern to doctor'}
+          {submitting ? t(locale, 'loading') : locale === 'ar' ? byForm('ابعت البلاغ للدكتور', 'ابعتي البلاغ للدكتور') : 'Send concern to doctor'}
         </Button>
       </div>
     );
@@ -442,7 +442,7 @@ export function RelativePortal({
             <span>
               {selectedLink.permissions.submitReports
                 ? locale === 'ar'
-                  ? 'تقدر تبعت تقرير ملاحظة قبل الجلسة للدكتور'
+                  ? byForm('تقدر تبعت تقرير ملاحظة قبل الجلسة للدكتور', 'تقدري تبعتي تقرير ملاحظة قبل الجلسة للدكتور')
                   : 'Pre-session observer report enabled'
                 : locale === 'ar'
                 ? 'التقارير متوقفة حاليًا — بتوصلك تنبيهات الطوارئ بس'

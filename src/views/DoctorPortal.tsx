@@ -502,7 +502,7 @@ export function DoctorPortal({
                       <p className="text-xs text-[var(--mute)]">
                         {locale === 'ar'
                           ? 'لم تُضف أدوية لهذا المريض بعد.'
-                          : 'No active medications prescribed yet.'}
+                          : "No medications in the doctor's plan yet."}
                       </p>
                     );
                   }
