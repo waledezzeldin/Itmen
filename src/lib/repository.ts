@@ -26,6 +26,7 @@ import {
   CountryCode,
   CurrencyCode,
   DailyCheckin,
+  QuestionnaireResult,
   DailyMedicationLog,
   DoctorProfile,
   DoseUnit,
@@ -317,6 +318,37 @@ export async function saveDailyCheckin(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+// ─── Periodic questionnaires (PHQ-9 / GAD-7) ────────────────────────────────
+export async function listQuestionnaires(subjectUid: string, maxCount = 30): Promise<QuestionnaireResult[]> {
+  const path = `subjects/${subjectUid}/questionnaires`;
+  try {
+    const q = query(collection(db, 'subjects', subjectUid, 'questionnaires'), orderBy('date', 'desc'), limit(maxCount));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as QuestionnaireResult) }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function saveQuestionnaireResult(
+  subjectUid: string,
+  result: Omit<QuestionnaireResult, 'id' | 'createdAt'>
+): Promise<void> {
+  const id = `${result.instrument}_${result.date}`;
+  const path = `subjects/${subjectUid}/questionnaires/${id}`;
+  try {
+    await setDoc(doc(db, 'subjects', subjectUid, 'questionnaires', id), {
+      instrument: result.instrument,
+      date: result.date,
+      items: result.items.slice(0, 9),
+      total: result.total,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
   }
 }
 
@@ -1175,15 +1207,28 @@ export async function seedCompetitionDemoPersonas(
       const chkRef = doc(db, 'subjects', p.uid, 'checkins', dateStr);
       const chkExists = await getDoc(chkRef).catch(() => null);
       if (!chkExists?.exists()) {
+        // Synthetic raw daily indicators (no scaled pseudo-totals).
+        const demoIndicators: Record<string, number> = { energy_daily: c.energy };
+        if (p.protocolIds.includes('depression')) demoIndicators.phq_interest = Math.min(3, Math.round(c.phq2 / 2));
+        if (p.protocolIds.includes('bipolar')) demoIndicators.asrm_elevated = Math.min(3, Math.round(c.asrm / 3));
+        if (p.protocolIds.includes('anxiety')) demoIndicators.gad_nervous = c.mood <= 6 ? 1 : 0;
+        const demoAnswers = [
+          { questionId: 'mood_daily', module: 'mood', value: Math.round(c.mood / 2) },
+          { questionId: 'sleep_hours', module: 'mood', value: c.sleep },
+          ...Object.entries(demoIndicators).map(([questionId, value]) => ({
+            questionId,
+            module: questionId === 'energy_daily' ? 'mood' : questionId === 'phq_interest' ? 'depression' : questionId === 'asrm_elevated' ? 'bipolar' : 'anxiety',
+            value,
+          })),
+        ];
         await setDoc(chkRef, {
           date: dateStr,
-          answers: [{ questionId: 'mood_daily', module: 'mood', value: Math.round(c.mood / 2) }],
+          answers: demoAnswers,
           scores: {
             mood: c.mood,
             sleepHours: c.sleep,
             energy: c.energy,
-            phq2: c.phq2,
-            asrm: c.asrm,
+            indicators: demoIndicators,
             medicationTaken: true,
           },
           freeText: c.text,

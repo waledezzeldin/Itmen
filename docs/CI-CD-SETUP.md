@@ -1,59 +1,55 @@
 # CI/CD Setup Guide (`staging.etamman.com` & `etamman.com`)
 
-This project includes a GitHub Actions pipeline (`.github/workflows/ci-cd.yml`), a production `Dockerfile`, and an automated unit test suite (`tests/*.test.ts`).
+Pipeline: `.github/workflows/ci-cd.yml`. Container: `Dockerfile`. Tests: `tests/*.test.ts`.
 
-## Flow Overview
+## Branch flow
 
-1. **Pull Request → `main`**
-   - Runs **mandatory checks**: rules sync check, TypeScript type-check (`npm run lint`), Firestore rules lint (`npm run lint:rules`), unit tests (`npm test`), and production build (`npm run build`).
-   - If **every check passes**, automatically deploys to **`https://staging.etamman.com`**.
-   - If **any test fails**, deployment is **blocked**.
-2. **Merge to `main`**
-   - Re-runs the full test & build suite.
-   - If **every check passes**, automatically deploys to **`https://etamman.com`**.
+| Event | Tests | Deploy |
+| :--- | :--- | :--- |
+| Push to any branch, or a pull request into `staging` / `main` | Yes | No |
+| Push to `staging` | Yes | `https://staging.etamman.com` (only if tests pass) |
+| Merge `staging` → `main` | Yes | `https://etamman.com` (only if tests pass) |
 
-## Run Checks Locally
+- Daily work happens on `staging` (or short feature branches merged into `staging`).
+- When staging looks right, open a pull request **`staging` → `main`** and merge it. Pull requests into `main` from any other branch fail the "Main accepts merges from staging only" check.
+- **Until Google Cloud is connected**, the deploy jobs still run but skip with a notice ("Google Cloud not connected yet"). Tests always run and the pipeline stays green.
+
+The checks (same as CI):
 
 ```bash
-npm test          # Run all unit tests
-npm run lint      # TypeScript check
-npm run lint:rules # Lint Firestore security rules
-npm run ci        # Run full CI gate (lint + rules + tests + build)
+npm run ci   # lint + rules lint + tests + build
 ```
 
-## One-Time GitHub & Cloud Setup
+## One-time GitHub setup (can be done now)
 
-### 1. Push this project to GitHub
-Export/sync this project from AI Studio to your GitHub repository with `main` as the default branch.
+1. Create the branch: `git checkout -b staging` then `git push -u origin staging`.
+2. GitHub → **Settings → Branches → Add rule** for `main`:
+   - Require a pull request before merging.
+   - Require status checks: **Type-check, Rules Lint, Unit Tests & Build** and **Main accepts merges from staging only**.
+3. Optional: the same rule for `staging` with only the test check, if you want pull requests into staging too.
+4. GitHub → **Settings → Environments**: create **`staging`** and **`production`**. For production you can add yourself as a required reviewer to approve each live deploy.
 
-### 2. Enable Branch Protection on `main`
-In GitHub → **Settings → Branches → Add branch protection rule** for `main`:
-- Enable **Require a pull request before merging**.
-- Enable **Require status checks to pass before merging** and select **`Type-check, Rules Lint, Unit Tests & Build`**.
+## Connecting Google Cloud (later)
 
-### 3. Create Two GitHub Environments
-In GitHub → **Settings → Environments**, create:
-- **`staging`** (URL: `https://staging.etamman.com`)
-- **`production`** (URL: `https://etamman.com`) — optionally add required reviewers if you want manual approval before production deploy.
+Add these in each GitHub environment. As soon as `GCP_SA_KEY` and `GCP_PROJECT_ID` exist, that environment starts deploying.
 
-### 4. Add Secrets & Variables in Each Environment
-
-| Type | Name | Staging Example | Production Example |
+| Type | Name | Staging | Production |
 | :--- | :--- | :--- | :--- |
-| **Secret** | `GCP_PROJECT_ID` | Your staging GCP/Firebase project ID | Your production GCP/Firebase project ID |
-| **Secret** | `GCP_SA_KEY` | Service Account JSON with Cloud Run Admin + Storage/Artifact Registry + Secret Manager Accessor + Firebase Rules Admin | Same for production |
-| **Secret** | `FIREBASE_PROJECT_ID` | Optional: staging Firebase project ID (for deploying `firestore.rules`) | Optional: production Firebase project ID |
-| **Variable** | `CLOUD_RUN_SERVICE` | `itmen-staging` | `itmen-prod` |
-| **Variable** | `GCP_REGION` | `europe-west2` | `europe-west2` |
-| **Variable** | `AI_PROVIDER` | `gemini` | `gemini` |
-| **Variable** | `AI_MODEL` | `gemini-4-hydrogen` | `gemini-4-hydrogen` |
-| **Variable** | `AI_PAID_TIER` | `false` *(or `true` once billed)* | `true` *(required for AI in production)* |
+| Secret | `GCP_PROJECT_ID` | staging project ID | production project ID |
+| Secret | `GCP_SA_KEY` | service-account JSON (Cloud Run Admin, Service Account User, Artifact Registry Writer, Cloud Build Editor, Secret Manager Secret Accessor) | same, production project |
+| Secret | `FIREBASE_PROJECT_ID` | optional: deploys `firestore.rules` (needs Firebase Rules Admin) | optional |
+| Variable | `CLOUD_RUN_SERVICE` | `itmen-staging` | `itmen-prod` |
+| Variable | `GCP_REGION` | `europe-west1` | `europe-west1` |
+| Variable | `AI_PROVIDER` / `AI_MODEL` | `gemini` / `gemini-4-hydrogen` | same |
+| Variable | `AI_PAID_TIER` | `false` (or `true` once billed) | `true` (required for AI in production) |
 
-Also store **`GEMINI_API_KEY`** in **Google Cloud Secret Manager** inside each project so Cloud Run mounts it securely at runtime.
+Store `GEMINI_API_KEY` in Google Cloud **Secret Manager** in each project; Cloud Run mounts it at runtime.
 
-### 5. Map Custom Domains in DNS
-In **Google Cloud Run → Domain Mappings**:
-- Map `staging.etamman.com` → `itmen-staging`
-- Map `etamman.com` → `itmen-prod`
+Later improvement: replace the JSON key with Workload Identity Federation (keyless) via `google-github-actions/auth` `workload_identity_provider`.
 
-Add the CNAME / A records provided by Cloud Run in your `etamman.com` DNS provider. SSL certificates are provisioned automatically.
+### Domains
+Cloud Run → **Domain mappings**: `staging.etamman.com` → `itmen-staging`, `etamman.com` → `itmen-prod`, then add the DNS records Cloud Run shows. SSL is automatic.
+
+## Important: staging data
+
+The app reads its Firebase settings from `firebase-applet-config.json`, which is built into the image. If staging and production use the same file, **staging writes to the live database**. Before real users, create a separate Firebase project for staging and give the staging build its own config.

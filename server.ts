@@ -269,6 +269,7 @@ Relative description (de-identified): ${String(text).slice(0, 1500)}`;
         protocolIds = [],
         medications = [],
         medicationLogs = [],
+        questionnaires = [],
       } = req.body ?? {};
 
       if (!ai.available) {
@@ -294,7 +295,9 @@ Doctor's medication plan & taper schedules (as recorded by the doctor): ${JSON.s
 Daily medication adherence logs (missed meds & reasons): ${JSON.stringify(medicationLogs.slice(0, 14))}
 Recent check-ins (de-identified): ${JSON.stringify(checkins.slice(0, 14))}
 Alerts: ${JSON.stringify(alerts.slice(0, 10))}
-Relative observer reports: ${JSON.stringify(relativeReports.slice(0, 5))}`;
+Relative observer reports: ${JSON.stringify(relativeReports.slice(0, 5))}
+Periodic questionnaires (full PHQ-9 / GAD-7, standard bands): ${JSON.stringify(Array.isArray(questionnaires) ? questionnaires.slice(0, 6) : [])}
+Note: "dailyIndicators" are single daily items, not validated scale totals; do not present them as PHQ/GAD scores.`;
 
       const parsed = await ai.generateJson<Record<string, unknown>>({
         system: systemInstruction,

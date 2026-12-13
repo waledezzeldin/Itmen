@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Itmen check-in questions and charts proposal</title>
+<meta name="claude:search" content="A product proposal for the Itmen mental-health follow-up app: how the daily check-in should pick questions per patient from doctor-chosen modules (depression, anxiety, panic, bipolar, psychosis, OCD, PTSD, substance use, eating, side effects), new eating, activity and social questions, a stepped safety screen, periodic validated questionnaires and better patient and doctor charts. Laid out like a newspaper briefing with draft Arabic and English items and a consultant approval checklist.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600&family=Inter:wght@400;600&family=IBM+Plex+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#10191e);--ink:light-dark(#121212,#e8eef1);--mute:light-dark(#555,#9fb0b8);--red:light-dark(#e3120b,#ff5a4f);--slate:light-dark(#2e6f8e,#7fb8d4);--panel:light-dark(#e3ecf0,#1b2830);--rule:light-dark(#d5d5d5,#2c3b44)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}.scroll a{flex:none}code{overflow-wrap:anywhere;font-size:.9em}html{scroll-padding-top:72px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+header{border-bottom:1px solid var(--rule)}
+.tab{display:inline-block;background:var(--red);color:#fff;font-weight:600;padding:6px 14px;font-size:14px}
+h1,h2,h3{font-family:"Source Serif 4",Georgia,serif;font-weight:600;line-height:1.08}
+h1{font-size:clamp(32px,5vw,50px);margin:18px 0 12px;max-width:22ch}
+h2{font-size:clamp(26px,3.4vw,34px);margin:0 0 12px}
+h3{font-size:21px;margin:22px 0 8px}
+.lede{font-size:18px;max-width:68ch;color:var(--ink);margin:0 0 22px}
+nav{display:flex;gap:18px;padding:12px 0;border-top:1px solid var(--rule);font-size:14px}
+nav a{color:var(--slate);text-decoration:none;white-space:nowrap}nav a:hover{text-decoration:underline}
+@media(min-width:900px){nav.wrap{position:sticky;top:0;background:var(--bg);z-index:2}}
+section{padding:40px 0;border-bottom:1px solid var(--rule)}
+p,li{max-width:70ch}
+.ar{font-family:"IBM Plex Sans Arabic",sans-serif;direction:rtl;unicode-bidi:isolate}
+.slots{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin:8px 0 10px}
+.slot{background:var(--panel);padding:14px 12px;min-height:150px;display:flex;flex-direction:column;gap:6px}
+.slot b{font-size:13px;color:var(--mute);font-weight:600}
+.slot strong{font-family:"Source Serif 4",serif;font-size:20px;line-height:1.1}
+.slot span{font-size:14px}
+.slot.mod{background:var(--slate);color:#fff}.slot.mod b{color:#dbeaf2}
+.slot.safe{background:transparent;border:2px dashed var(--red)}
+@media(max-width:760px){.slots{grid-template-columns:repeat(2,minmax(0,1fr))}.slot{min-height:0}}
+.small{font-size:14px;color:var(--mute)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px}
+.do{background:var(--panel);padding:18px 20px}
+.do ol{margin:8px 0 0;padding-inline-start:20px}.do li{margin:6px 0}
+.finding{display:grid;grid-template-columns:minmax(0,1fr);border-top:1px solid var(--rule);padding:14px 0}
+.finding strong{display:block;font-size:17px}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 4px}
+th{text-align:start;font-weight:600;font-size:13px;color:var(--mute);border-bottom:2px solid var(--ink);padding:6px 8px}
+td{border-bottom:1px solid var(--rule);padding:9px 8px;vertical-align:top}
+td .ar{display:block;font-size:16px}
+.mods{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:20px}
+.card{border-top:3px solid var(--slate);padding-top:10px}
+.card h3{margin-top:0}
+.card ul{padding-inline-start:18px;margin:6px 0}.card li{margin:8px 0}
+.tag{display:inline-block;font-size:12px;padding:2px 8px;border:1px solid var(--rule);margin:2px 4px 2px 0;color:var(--mute)}
+.tag.warn{border-color:var(--red);color:var(--red)}
+.ladder{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:10px 0}
+.step{padding:14px;background:var(--panel)}
+.step b{display:block;font-family:"Source Serif 4",serif;font-size:19px}
+.step.s2{background:color-mix(in srgb,var(--red) 18%,var(--panel))}
+.step.s3,.step.s4{background:var(--red);color:#fff}
+@media(max-width:700px){.ladder{grid-template-columns:minmax(0,1fr)}}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:18px}
+.chart{background:var(--panel);padding:14px}
+.chart svg{width:100%;height:70px;display:block;margin-bottom:8px}
+.chart strong{display:block}
+.phase{display:grid;grid-template-columns:7em minmax(0,1fr);gap:14px;border-top:1px solid var(--rule);padding:12px 0}
+.phase b{color:var(--red)}
+.check li{margin:7px 0}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="wrap">
+  <span class="tab">Itmen · product proposal · 13 Dec 2026</span>
+  <h1>Let the doctor choose each patient's questions, and keep the check-in under five taps</h1>
+  <p class="lede">Today almost every patient answers the same check-in, and only one condition-specific question fits in each day. The proposal: the doctor picks condition modules for each patient, the app rotates their items inside the same five taps, adds eating, activity and social questions, screens for suicide risk in steps, and shows charts for each indicator. Every question and threshold below is a draft for the psychiatric consultant to approve.</p>
+
+  <div class="slots" aria-label="Proposed daily check-in">
+    <div class="slot"><b>Tap 1 · every day</b><strong>Mood</strong><span>1–5 faces</span></div>
+    <div class="slot"><b>Tap 2 · every day</b><strong>Sleep</strong><span>Hours; restfulness on alternate days</span></div>
+    <div class="slot mod"><b>Tap 3 · doctor's modules</b><strong>Module item</strong><span>Rotates through the modules the doctor chose</span></div>
+    <div class="slot"><b>Tap 4 · rotates</b><strong>Lifestyle</strong><span>Eating, activity, social contact</span></div>
+    <div class="slot"><b>Tap 5</b><strong>Medicine taken?</strong><span>If the doctor set a plan; otherwise a second module item</span></div>
+    <div class="slot safe"><b>Replaces tap 4 when triggered</b><strong>Safety steps</strong><span>Asked only when a rule fires; one step at a time</span></div>
+  </div>
+  <p class="small">Plus the optional free-text "anything on your mind?" box, as today. Full questionnaires (PHQ-9, GAD-7) are a separate check every two weeks, not part of these five taps.</p>
+
+  <div class="grid2" style="margin:26px 0 30px">
+    <div class="do">
+      <strong>What the consultant needs to decide</strong>
+      <ol>
+        <li>Approve or rewrite the wording of every draft item (Arabic, both address forms, and English).</li>
+        <li>Set the thresholds and triggers; the numbers in this page are placeholders.</li>
+        <li>Approve the safety steps and confirm the validated Arabic versions and licences to use.</li>
+        <li>Design the eating-disorder module; it should not ship from a generic draft.</li>
+      </ol>
+    </div>
+    <div class="do">
+      <strong>What can be built before that review</strong>
+      <ol>
+        <li>Fix the selection bugs listed below; they don't change wording.</li>
+        <li>Store each answer as a raw item value instead of the scaled "PHQ-2 / GAD-2" totals.</li>
+        <li>The new charts, using data already collected.</li>
+        <li>The module system and doctor picker, with new modules hidden until approved.</li>
+      </ol>
+    </div>
+  </div>
+</header>
+
+<nav class="wrap scroll" aria-label="Sections">
+  <a href="#now">What's wrong today</a><a href="#build">How a check-in is built</a><a href="#life">Eating and activity</a><a href="#modules">Condition modules</a><a href="#safety">Safety steps</a><a href="#periodic">Questionnaires</a><a href="#charts">Charts</a><a href="#data">Data changes</a><a href="#plan">Order of work</a>
+</nav>
+
+<main>
+<section id="now"><div class="wrap">
+  <h2>Today's check-in measures less than it appears to</h2>
+  <p>From <code>src/shared/questionBank.ts</code> (<code>selectQuestions</code>) and <code>src/shared/riskEngine.ts</code>:</p>
+  <div id="findings"></div>
+</div></section>
+
+<section id="build"><div class="wrap">
+  <h2>Each tap has a job, and the doctor's modules share tap 3</h2>
+  <p>The check-in stays within the SRS limit: at most five questions, under two minutes, taps only (CHK-02). What changes is how tap 3 to tap 5 are filled.</p>
+  <table class="stack">
+    <thead><tr><th>Rule</th><th>What it does</th><th>Why</th></tr></thead>
+    <tbody id="rules"></tbody>
+  </table>
+  <p class="small">Example: a patient with depression and anxiety modules, on medication. Monday: mood, sleep, loss of interest, eating, medicine. Tuesday: mood, sleep + restfulness, worry control, activity, medicine. After two days of mood 2/5, Wednesday's tap 4 becomes the first safety step.</p>
+</div></section>
+
+<section id="life"><div class="wrap">
+  <h2>Eating, activity and social contact: yes, as a rotating fourth tap</h2>
+  <p>These are worth asking. They change early in depression, mania and anxiety, they show medication effects such as appetite and weight change, and patients find them less intrusive than symptom questions. Each one comes back about every three days, so the chart has enough points. Eating is asked in both directions (less <em>and</em> more than usual), because both matter.</p>
+  <table class="stack">
+    <thead><tr><th>Indicator</th><th>Draft question</th><th>Answers</th><th>Every</th></tr></thead>
+    <tbody id="life-rows"></tbody>
+  </table>
+  <p class="small">Arabic shown in the masculine form; each item also gets a feminine form through the existing <code>promptArF</code> field.</p>
+</div></section>
+
+<section id="modules"><div class="wrap">
+  <h2>Ten modules the doctor can switch on per patient</h2>
+  <p>The doctor already picks modules in the patient's file (DOC-03), but only five exist and each adds just one question. Each module below has a small pool of items that rotate. Items marked <span class="tag warn">needs specialist</span> deal with symptoms where the wording itself carries risk.</p>
+  <div class="mods" id="mods"></div>
+</div></section>
+
+<section id="safety"><div class="wrap">
+  <h2>Ask about suicide in steps, not as one yes-or-no question</h2>
+  <p>Today one "yes" makes the patient red, and the question is asked on a fixed schedule (<code>checkins.length % 3</code>). Proposed: a stepped screen, based on the validated C-SSRS screener in a licensed Arabic version, asked when a rule fires. Each step is asked only if the previous answer was yes.</p>
+  <div class="ladder">
+    <div class="step"><b>1. Passive wish</b>Wishing to be dead or not to wake up. <br>Yes → amber, doctor notified.</div>
+    <div class="step s2"><b>2. Active thoughts</b>Thoughts of ending one's life. <br>Yes → red.</div>
+    <div class="step s3"><b>3. Method or plan</b>Thought about how. <br>Yes → red, crisis screen.</div>
+    <div class="step s4"><b>4. Intent or action</b>Intends to act, or has prepared. <br>Yes → red, crisis screen and helplines now.</div>
+  </div>
+  <p><strong>Triggers (placeholders):</strong> mood 1–2 for two days in a row; hopelessness item at its worst answer; the chat agent flags risk; PHQ-9 item 9 above zero; or the doctor sets "ask every N days" for this patient. The final risk stays the higher of the rules and the AI, and is written by the server only (open issue 3).</p>
+</div></section>
+
+<section id="periodic"><div class="wrap">
+  <h2>Real questionnaire totals come from real questionnaires, every two weeks</h2>
+  <p>A single PHQ item doubled is not a PHQ-2. Totals the doctor can trust need the full instrument, with its original time frame ("over the last two weeks") and a validated Arabic version. These run as a separate card, about two to three minutes, outside the daily five taps.</p>
+  <table class="stack">
+    <thead><tr><th>Instrument</th><th>For module</th><th>Every</th><th>To confirm before use</th></tr></thead>
+    <tbody id="periodic-rows"></tbody>
+  </table>
+</div></section>
+
+<section id="charts"><div class="wrap">
+  <h2>Charts: encouragement for the patient, patterns for the doctor</h2>
+  <p>Today both portals show one mood-and-sleep area chart. The SRS asks for 7, 30 and 90-day views (CHK-07) and per-score charts with adherence and alert history for the doctor (DOC-02). Patients never see risk levels or scores.</p>
+  <h3>Patient</h3>
+  <div class="charts" id="pcharts"></div>
+  <h3>Doctor</h3>
+  <div class="charts" id="dcharts"></div>
+</div></section>
+
+<section id="data"><div class="wrap">
+  <h2>Data changes</h2>
+  <div class="grid2">
+    <div>
+      <h3>Question bank, versioned</h3>
+      <p>Each item gets an id, a version, Arabic (both forms) and English text, scale, how often it repeats, triggers, and who approved it and when (ADM-05). Old answers keep the version they were asked with, so a reworded item does not mix with the old one on a chart.</p>
+      <h3>Patient protocol</h3>
+      <p>Per patient: the modules chosen, priority between them, items the doctor turned off, the safety interval, and who assigned it. Extends today's <code>ProtocolModuleId</code> from five values to the modules above.</p>
+    </div>
+    <div>
+      <h3>Answers and indicators</h3>
+      <p>The check-in stores raw answers as item id, item version and value. The server turns them into indicators and risk, never the browser, which also closes open issue 3. The "PHQ-2", "GAD-2" and "ASRM" fields are renamed to item indicators (open issue 7).</p>
+      <h3>Privacy</h3>
+      <p>Relatives see none of this. Substance-use answers need separate consent and are hidden from everyone except the treating doctor. No new answers go to the AI with names or phone numbers.</p>
+    </div>
+  </div>
+</div></section>
+
+<section id="plan"><div class="wrap">
+  <h2>Order of work</h2>
+  <div id="phases"></div>
+  <h3>Consultant checklist</h3>
+  <ul class="check" id="checklist"></ul>
+  <p class="small">All items in this page are drafts written by the product team, not validated instruments. Nothing here is a diagnosis or treatment advice.</p>
+</div></section>
+</main>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const findings=[
+ ["Only one condition question fits per day.","After mood and sleep, the app picks one of: bipolar item, loss of interest, nervousness, or energy. A patient with depression and anxiety modules mostly never gets the anxiety item."],
+ ["The bipolar question goes to anyone who slept little.","It is chosen by short sleep, not by the doctor's module, so a patient with insomnia from anxiety gets a mania question."],
+ ["The suicide question pushes out the medicine question.","On its days it takes the medication slot, and its schedule is every third check-in by count, not by risk."],
+ ["Energy is almost never asked.","It only appears when no depression or anxiety module is set, so its chart is nearly empty."],
+ ["Scores look like validated totals but are not.","One item is multiplied (interest ×2 called PHQ-2, nervous ×2 called GAD-2, ×3 called ASRM) and compared with thresholds made up for those numbers."],
+ ["One answer turns a patient red.","A single yes on the suicide item is red, with no difference between a passing wish and a plan."],
+ ["Important areas are missing.","Appetite, activity, social contact, sleep quality, irritability, side effects, concentration, panic, psychosis, OCD, trauma, substance use and eating."],
+ ["Charts are minimal.","One mood-and-sleep chart in each portal; nothing per indicator, no adherence or alert history, no time ranges."]
+];
+$('findings').innerHTML=findings.map(([a,b])=>`<div class="finding"><div><strong>${a}</strong>${b}</div></div>`).join('');
+
+const rules=[
+ ["Mood and sleep every day","Taps 1 and 2 never change. Sleep restfulness is added on alternate days.","Daily trend lines need daily points."],
+ ["Round-robin modules","Tap 3 cycles through the doctor's modules by priority, then through items inside each module.","Two or three modules each get their turn every few days."],
+ ["Triggers jump the queue","A rule can pull an item forward: short sleep with a bipolar module brings \"less need for sleep\"; two low-mood days bring hopelessness.","Ask what matters on the day it matters, not by schedule."],
+ ["Lifestyle rotates","Tap 4 cycles eating, activity, social contact.","Each repeats about every three days."],
+ ["Medicine is never pushed out","If the doctor recorded a medication plan, tap 5 is always adherence.","Adherence needs a daily record."],
+ ["Safety replaces lifestyle","When a safety rule fires, the safety step takes tap 4 that day.","Keeps the five-tap limit without losing medicine data."],
+ ["Spacing","The same item is not asked two days running unless a trigger asks for it.","Less repetition, fewer abandoned check-ins."]
+];
+$('rules').innerHTML=rules.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('');
+
+const life=[
+ ["Eating","أكلك النهارده كان عامل إزاي مقارنة بالعادي؟","How was your eating today compared with usual?","Much less · a bit less · usual · a bit more · much more","3 days"],
+ ["Activity","اتحركت أو خرجت النهارده قد إيه؟","How much did you move or get out today?","Stayed in bed mostly · home only · a short errand · walked or exercised 20+ min · very active","3 days"],
+ ["Social contact","اتكلمت مع حد قريب منك النهارده؟","Did you talk with someone close to you today?","No · messages only · a call or met in person","3 days"],
+ ["Sleep restfulness","نومك امبارح كان مريح؟","Was last night's sleep restful?","1 not at all – 5 very","2 days (with tap 2)"]
+];
+$('life-rows').innerHTML=life.map(([n,ar,en,a,f])=>`<tr><td><strong>${n}</strong></td><td><span class="ar">${ar}</span>${en}</td><td>${a}</td><td>${f}</td></tr>`).join('');
+
+const mods=[
+ {n:"Depression",t:["exists"],i:[["Loss of interest","حسيت إنك مش مستمتع بحاجات كنت بتحبها؟"],["Energy","طاقتك النهارده عاملة إزاي؟"],["Hopelessness","حاسس إن الأيام الجاية ممكن تبقى أحسن؟","feeds the safety trigger"],["Concentration","قدرت تركز في اللي بتعمله؟"]]},
+ {n:"Anxiety",t:["exists"],i:[["Nervousness","حسيت بتوتر أو عصبية النهارده؟"],["Worry control","لما القلق جالك، قدرت توقفه؟"],["Body tension","حسيت بشد في جسمك أو مش قادر تقعد مرتاح؟"],["Avoidance","بعدت عن حاجة أو مكان عشان القلق؟"]]},
+ {n:"Panic",t:["new"],i:[["Attacks today","جالك خوف مفاجئ مع دقات قلب سريعة أو ضيق نفس؟","0 · 1 · 2 or more"],["Fear of the next attack","خايف إن النوبة تيجي تاني؟"],["Places avoided","بعدت عن أماكن خوفاً من النوبة؟"]]},
+ {n:"Bipolar",t:["exists"],i:[["Elevated mood","حاسس إنك مبسوط أو متحمس أكتر من العادي بكتير؟"],["Less need for sleep","نمت قليل ومع ذلك حاسس إنك مليان طاقة؟","trigger: short sleep"],["Racing thoughts","أفكارك كانت بتجري ورا بعض؟"],["Irritability","اتعصبت بسرعة على حاجات صغيرة؟"],["Risky spending or acts","صرفت فلوس أو عملت حاجات من غير تفكير؟"]]},
+ {n:"Psychosis",t:["new","needs specialist"],i:[["Unusual perceptions","سمعت أو شفت حاجات غيرك مش بيسمعها أو يشوفها؟"],["Suspicion","حسيت إن في حد بيراقبك أو عايز يأذيك؟"],["Distress from these","الحاجات دي ضايقتك قد إيه؟"]],note:"A yes alerts the doctor (amber). Voices telling the patient to harm someone go to the safety steps."},
+ {n:"OCD",t:["new"],i:[["Time taken","قضيت قد إيه في أفكار متكررة أو حاجات لازم تعملها؟","none · under 1 h · 1–3 h · over 3 h"],["Resisting","قدرت تقاوم الأفكار أو الأفعال دي؟"],["Interference","أثرت على يومك قد إيه؟"]]},
+ {n:"Trauma (PTSD)",t:["new"],i:[["Nightmares or flashbacks","جالك كوابيس أو ذكريات صعبة فجأة؟"],["Startle","اتخضيت بسرعة من أصوات أو حركة؟"],["Avoiding reminders","بعدت عن حاجات بتفكرك باللي حصل؟"]]},
+ {n:"Substance use",t:["new","needs specialist"],i:[["Use today","استخدمت أي مادة النهارده؟","consent required"],["Craving","الرغبة فيها كانت قوية قد إيه؟"]],note:"Separate consent, visible only to the treating doctor, never to relatives or the AI chat summary."},
+ {n:"Eating",t:["new","needs specialist"],i:[["To be designed","—"]],note:"Worry about weight, restriction, and making oneself vomit or using laxatives carry medical risk. The consultant should design this module."},
+ {n:"Medication side effects",t:["new"],i:[["Any side effects","حسيت بأعراض مضايقاك من الدوا؟","none · mild · bothering · severe"],["Which","نعاس · دوخة · معدة · وزن · توتر في الحركة · أخرى","chips, optional"]],note:"Switched on automatically when the doctor records a medication plan. Answers go to the doctor; the app never advises on doses."}
+];
+$('mods').innerHTML=mods.map(m=>`<div class="card"><h3>${m.n}</h3>${m.t.map(t=>`<span class="tag${t.startsWith('needs')?' warn':''}">${t==='exists'?'in the app today, more items added':t==='new'?'new module':t}</span>`).join('')}<ul>${m.i.map(([l,ar,x])=>`<li><strong>${l}</strong>${ar!=='—'?`<span class="ar" style="display:block">${ar}</span>`:''}${x?`<span class="small">${x}</span>`:''}</li>`).join('')}</ul>${m.note?`<p class="small">${m.note}</p>`:''}</div>`).join('');
+
+const per=[
+ ["PHQ-9","Depression","14 days","Validated Arabic version; free to use. Item 9 feeds the safety steps."],
+ ["GAD-7","Anxiety, panic","14 days","Validated Arabic version; free to use."],
+ ["ASRM (5 items)","Bipolar","7 days","Licence terms and Arabic validation."],
+ ["PCL-5","Trauma","30 days","Arabic validation; use terms from the publisher."],
+ ["OCI-R or similar","OCD","30 days","Consultant to choose; licence and Arabic version."],
+ ["C-SSRS screener","Safety steps","When triggered","Licensed Arabic version and any training requirement."]
+];
+$('periodic-rows').innerHTML=per.map(r=>`<tr>${r.map((c,i)=>`<td>${i?c:`<strong>${c}</strong>`}</td>`).join('')}</tr>`).join('');
+
+const sk={
+ line:'<polyline fill="none" stroke="currentColor" stroke-width="2" points="0,40 12,35 24,45 36,30 48,28 60,38 72,22 84,25 96,18"/><polyline fill="none" stroke="var(--red)" stroke-width="3" points="0,40 24,38 48,33 72,28 96,22"/>',
+ bars:[30,44,20,50,38,46,26].map((h,i)=>`<rect x="${i*14}" y="${60-h}" width="10" height="${h}" fill="currentColor"/>`).join('')+'<line x1="0" x2="100" y1="20" y2="20" stroke="var(--red)" stroke-dasharray="3 3"/>',
+ cal:Array.from({length:21},(_,i)=>`<rect x="${(i%7)*14}" y="${Math.floor(i/7)*20+2}" width="11" height="16" fill="currentColor" opacity="${[1,.25,1,1,.6,1,.25][i%7]}"/>`).join(''),
+ heat:[0,1,2].map(r=>Array.from({length:14},(_,i)=>`<rect x="${i*7}" y="${r*22+2}" width="6" height="18" fill="currentColor" opacity="${(.2+((i*3+r*5)%7)/9).toFixed(2)}"/>`).join('')).join(''),
+ band:'<rect x="0" y="0" width="100" height="20" fill="var(--red)" opacity=".15"/><rect x="0" y="20" width="100" height="20" fill="currentColor" opacity=".08"/><polyline fill="none" stroke="currentColor" stroke-width="2.5" points="0,12 25,18 50,30 75,38 100,46"/>',
+ strip:'<line x1="0" x2="100" y1="35" y2="35" stroke="currentColor" opacity=".3"/>'+[[10,'currentColor'],[38,'var(--red)'],[70,'currentColor']].map(([x,c])=>`<circle cx="${x}" cy="35" r="5" fill="${c}"/>`).join('')+'<line x1="52" x2="52" y1="5" y2="65" stroke="var(--red)" stroke-dasharray="3 3"/>',
+ compare:'<rect x="5" y="25" width="30" height="35" fill="currentColor" opacity=".4"/><rect x="45" y="12" width="30" height="48" fill="currentColor"/>'
+};
+const svg=k=>`<svg viewBox="0 0 100 70" preserveAspectRatio="none" style="color:var(--slate)" aria-hidden="true">${sk[k]}</svg>`;
+const pc=[
+ ["line","Mood with a 7-day average","Daily points with a smooth average, so one bad day doesn't look like a collapse. 7, 30, 90 days."],
+ ["bars","Sleep hours against a target","Bars with the target line the doctor sets, plus restfulness."],
+ ["cal","Habits calendar","Days checked in, days active, days medicine taken. Encourages a routine without showing scores."],
+ ["compare","What helps you","Plain sentences from the patient's own data, such as average mood on days with 7+ hours of sleep against fewer. Shown only when there are enough days."]
+];
+const dc=[
+ ["strip","Timeline with events","Mood and sleep with markers for medication changes, visits and alerts on one time axis."],
+ ["heat","Module indicators heat strip","One row per indicator the patient answers, one cell per day; empty cells show what was not asked."],
+ ["band","PHQ-9 and GAD-7 with severity bands","Real totals from the two-week questionnaires, with bands the consultant confirms."],
+ ["cal","Adherence and completion","Medicine taken by day, side-effect reports, and check-in completion rate."],
+ ["compare","Before and after","Average of each indicator for the period before and after a medication change or visit."],
+ ["line","Patient and relative views","Relatives' observations (lahazt, sami3t) beside the patient's own mood, for the doctor only."]
+];
+const card=([k,a,b])=>`<div class="chart">${svg(k)}<strong>${a}</strong><span class="small">${b}</span></div>`;
+$('pcharts').innerHTML=pc.map(card).join('');
+$('dcharts').innerHTML=dc.map(card).join('');
+
+const phases=[
+ ["Phase 1","No wording changes: fix the selection rules, keep medicine daily, store raw item values, rename the fake totals, and add the new charts using data already collected."],
+ ["Phase 2","Versioned question bank and per-patient protocol, doctor picker for the ten modules, lifestyle items. New items stay hidden until the consultant approves them."],
+ ["Phase 3","Two-week questionnaires, once licences and Arabic versions are confirmed."],
+ ["Phase 4","Safety steps computed on the server, together with open issue 3 (server-only risk and alerts) and issue 2 (repeating alerts)."]
+];
+$('phases').innerHTML=phases.map(([a,b])=>`<div class="phase"><b>${a}</b><span>${b}</span></div>`).join('');
+
+const check=["Wording of every item, in Egyptian Arabic (masculine and feminine) and English","Answer scales and which answers count as worrying","Trigger rules and their numbers","Which modules each item belongs to, and which can be combined","Safety steps, their wording and what each level does","Psychosis and substance-use items, and who may see the answers","The eating module","Instruments, intervals, Arabic versions and licences","Severity bands shown on the doctor's charts"];
+$('checklist').innerHTML=check.map(c=>`<li>${c}</li>`).join('');
+}
+</script>
+</body>
+</html>

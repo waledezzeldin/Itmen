@@ -37,6 +37,7 @@ import {
   Medication,
   PreVisitSummary,
   ProtocolModuleId,
+  QuestionnaireResult,
   RelativeReport,
   RiskLevel,
   SubjectRecord,
@@ -58,6 +59,7 @@ import {
   listChatMessages,
   listCheckins,
   listMedicationLogs,
+  listQuestionnaires,
   listMedications,
   listPreVisitSummaries,
   listRelativeReports,
@@ -68,6 +70,15 @@ import {
   seedCompetitionDemoPersonas,
   updateSubjectProtocol,
 } from '../lib/repository';
+import {
+  AdherenceCompletionStrip,
+  BeforeAfterCard,
+  buildTimelineEvents,
+  DoctorTimelineChart,
+  IndicatorHeatStrip,
+  QuestionnaireTrendChart,
+} from '../components/DoctorTrendCharts';
+import { isModuleSelectable, MODULE_CATALOGUE } from '../shared/questionBank';
 import { generatePreVisitSummary } from '../lib/agentClient';
 import { DoctorMedicationsPanel } from '../components/DoctorMedicationsPanel';
 import { BackIcon, Button, Card, RiskBadge } from '../components/ui';
@@ -116,6 +127,7 @@ export function DoctorPortal({
   const [summaries, setSummaries] = useState<PreVisitSummary[]>([]);
   const [medications, setMedications] = useState<Medication[]>([]);
   const [medicationLogs, setMedicationLogs] = useState<DailyMedicationLog[]>([]);
+  const [questionnaires, setQuestionnaires] = useState<QuestionnaireResult[]>([]);
   const [chatMsgs, setChatMsgs] = useState<ChatMessage[]>([]);
   const [showFullChat, setShowFullChat] = useState(false);
   const [generatingSummary, setGeneratingSummary] = useState(false);
@@ -193,14 +205,16 @@ export function DoctorPortal({
       action: 'doctor_open_record',
       subjectUid: row.subject.uid,
     }).catch(() => {});
-    const [chk, alr, rep, sum, meds, mLogs] = await Promise.all([
+    const [chk, alr, rep, sum, meds, mLogs, qs] = await Promise.all([
       listCheckins(row.subject.uid, 30).catch(() => []),
       listAlertsForSubject(row.subject.uid, false).catch(() => []),
       listRelativeReports(row.subject.uid).catch(() => []),
       listPreVisitSummaries(row.subject.uid).catch(() => []),
       listMedications(row.subject.uid).catch(() => []),
       listMedicationLogs(row.subject.uid, 30).catch(() => []),
+      listQuestionnaires(row.subject.uid, 30).catch(() => [] as QuestionnaireResult[]),
     ]);
+    setQuestionnaires(qs ?? []);
     setCheckins(chk);
     setAlerts(alr);
     setRelReports(rep);
@@ -337,13 +351,11 @@ export function DoctorPortal({
   // ─── D2 / D3 / D4 Active Patient Detail View ───────────────────────────────
   if (activeRow) {
     const subj = activeRow.subject;
-    const trendData = [...checkins].reverse().map((c) => ({
-      date: c.date.slice(5),
-      mood: c.scores.mood ?? null,
-      sleep: c.scores.sleepHours ?? null,
-      phq2: c.scores.phq2 ?? null,
-      asrm: c.scores.asrm ?? null,
-    }));
+    const timelineEvents = buildTimelineEvents({ medications, alerts, relReports, questionnaires, locale });
+    const subjHasMedPlan = medications.some((m) => {
+      const st = resolveEffectiveMedicationForDate(m, localDateId()).state;
+      return st === 'active' || st === 'tapering';
+    });
     const openAlerts = alerts.filter((a) => !a.ackAt);
     const latestSummary = summaries[0];
 
@@ -412,38 +424,18 @@ export function DoctorPortal({
         {viewTab === 'record' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-8 space-y-5">
-              <Card className="space-y-3">
-                <h3 className="font-semibold text-lg">
-                  {locale === 'ar' ? 'منحنى المزاج والنوم (آخر 30 يوم)' : 'Mood & Sleep Trend (30d)'}
-                </h3>
-                <div className="h-64" dir="ltr">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={trendData}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
-                      <XAxis dataKey="date" tick={{ fontSize: 12, fill: 'var(--mute)' }} />
-                      <YAxis domain={[0, 12]} tick={{ fontSize: 12, fill: 'var(--mute)' }} />
-                      <Tooltip />
-                      <Area
-                        type="monotone"
-                        dataKey="mood"
-                        name="Mood (0-10)"
-                        stroke="var(--primary)"
-                        fill="var(--primary-soft)"
-                        strokeWidth={2}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="sleep"
-                        name="Sleep (hrs)"
-                        stroke="var(--warm)"
-                        fill="var(--warm)"
-                        fillOpacity={0.15}
-                        strokeWidth={2}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              </Card>
+              <DoctorTimelineChart checkins={checkins} events={timelineEvents} locale={locale} />
+              <IndicatorHeatStrip
+                checkins={checkins}
+                protocolIds={subj.protocolIds}
+                hasMedicationPlan={subjHasMedPlan}
+                locale={locale}
+              />
+              <QuestionnaireTrendChart results={questionnaires} locale={locale} />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <AdherenceCompletionStrip checkins={checkins} medicationLogs={medicationLogs} locale={locale} />
+                <BeforeAfterCard checkins={checkins} events={timelineEvents} locale={locale} />
+              </div>
 
               <Card className="space-y-3">
                 <h3 className="font-semibold text-lg">
@@ -666,6 +658,7 @@ export function DoctorPortal({
                       protocolIds: subj.protocolIds,
                       medications,
                       medicationLogs,
+                      questionnaires,
                       knownNames: [subj.displayName, ...relReports.map((r) => r.relativeName)],
                     });
                     await savePreVisitSummary(subj.uid, {
@@ -850,33 +843,46 @@ export function DoctorPortal({
                 <h3 className="font-semibold text-lg">
                   {locale === 'ar' ? 'بروتوكول المتابعة' : 'Assigned Protocol Modules'}
                 </h3>
-                <div className="grid grid-cols-2 gap-2">
-                  {(
-                    [
-                      { id: 'mood', ar: 'المزاج اليومي', en: 'Daily Mood' },
-                      { id: 'depression', ar: 'الاكتئاب (PHQ)', en: 'Depression (PHQ)' },
-                      { id: 'anxiety', ar: 'القلق (GAD)', en: 'Anxiety (GAD)' },
-                      { id: 'bipolar', ar: 'ثنائي القطب (ASRM)', en: 'Bipolar (ASRM)' },
-                      { id: 'risk', ar: 'تقييم الخطر (C-SSRS)', en: 'Risk (C-SSRS)' },
-                    ] as const
-                  ).map((mod) => {
+                <p className="text-xs text-[var(--mute)]">
+                  {locale === 'ar'
+                    ? 'المزاج والنوم ونمط الحياة بيتسألوا دايمًا. اختار الموديولات اللي أسئلتها تتبدّل في التسجيل اليومي. أعراض الأدوية بتتفعّل لوحدها لما يكون فيه خطة أدوية.'
+                    : 'Mood, sleep and lifestyle are always asked. Choose the modules whose items rotate through the daily check-in. Side effects turn on automatically when there is a medication plan.'}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {MODULE_CATALOGUE.map((mod) => {
                     const active = protocolDraft.includes(mod.id);
+                    const selectable = isModuleSelectable(mod.id);
                     return (
                       <button
                         key={mod.id}
                         type="button"
+                        disabled={!selectable && !active}
                         onClick={() =>
                           setProtocolDraft((prev) =>
                             prev.includes(mod.id) ? prev.filter((x) => x !== mod.id) : [...prev, mod.id]
                           )
                         }
-                        className={`min-h-[44px] px-3 rounded-[12px] border text-sm font-medium text-start cursor-pointer ${
+                        className={`min-h-[44px] px-3 py-2 rounded-[12px] border text-sm text-start cursor-pointer disabled:cursor-not-allowed disabled:opacity-55 ${
                           active
                             ? 'bg-[var(--primary-soft)] border-[var(--primary)] text-[var(--primary)]'
                             : 'border-[var(--line)]'
                         }`}
                       >
-                        {locale === 'ar' ? mod.ar : mod.en}
+                        <span className="font-medium block">{locale === 'ar' ? mod.labelAr : mod.labelEn}</span>
+                        {mod.status !== 'in_use' && (
+                          <span className={`text-[11px] block ${mod.status === 'specialist_required' ? 'text-[var(--danger)]' : 'text-[var(--warm)]'}`}>
+                            {mod.status === 'draft'
+                              ? locale === 'ar'
+                                ? 'مسودة — في انتظار المراجعة الإكلينيكية'
+                                : 'Draft — pending clinical review'
+                              : locale === 'ar'
+                              ? 'محتاج أسئلة من أخصائي قبل التفعيل'
+                              : 'Needs specialist-written items first'}
+                          </span>
+                        )}
+                        {(mod.noteAr || mod.noteEn) && (
+                          <span className="text-[11px] block text-[var(--mute)]">{locale === 'ar' ? mod.noteAr : mod.noteEn}</span>
+                        )}
                       </button>
                     );
                   })}
@@ -885,8 +891,10 @@ export function DoctorPortal({
                   variant="secondary"
                   className="w-full"
                   onClick={async () => {
-                    await updateSubjectProtocol(subj.uid, protocolDraft);
-                    setActiveRow({ ...activeRow, subject: { ...subj, protocolIds: protocolDraft } });
+                    const ids = protocolDraft.includes('mood') ? protocolDraft : (['mood', ...protocolDraft] as ProtocolModuleId[]);
+                    await updateSubjectProtocol(subj.uid, ids);
+                    setProtocolDraft(ids);
+                    setActiveRow({ ...activeRow, subject: { ...subj, protocolIds: ids } });
                   }}
                 >
                   {t(locale, 'save')}

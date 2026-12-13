@@ -7,6 +7,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { HabitsCalendar, MoodTrendChart, SleepBarsChart, WhatHelpsCard } from '../components/PatientTrendCharts';
+import { QuestionnaireFlow } from '../components/QuestionnaireFlow';
+import { dueQuestionnaires, hasSelfHarmItem, QUESTIONNAIRES } from '../shared/questionnaires';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   Calendar,
@@ -33,7 +36,7 @@ import {
   Users,
 } from 'lucide-react';
 import { DAILY_CHAT_CAP } from '../shared/safetyConfig';
-import { labelArFor, promptArFor, QuestionDef, selectQuestions } from '../shared/questionBank';
+import { labelArFor, nextSafetyStep, promptArFor, QuestionDef, selectQuestions } from '../shared/questionBank';
 import { assessRiskRules, combineRisk, scoreAssessment } from '../shared/riskEngine';
 import { evaluatePatientEntitlement } from '../shared/subscription';
 import { byForm, t } from '../shared/i18n';
@@ -55,6 +58,8 @@ import {
   AddressForm,
   PaymentRecord,
   PlatformConfig,
+  QuestionnaireId,
+  QuestionnaireResult,
   RelativeAlertNotice,
   RiskLevel,
   SubjectConsent,
@@ -81,10 +86,12 @@ import {
   getMySubscription,
   listMedicationLogs,
   listMedications,
+  listQuestionnaires,
   listMyPayments,
   listSubscriptionPlans,
   revokeLink,
   saveDailyCheckin,
+  saveQuestionnaireResult,
   submitPatientPaymentRequest,
   todayDateId,
   updateLinkPermissions,
@@ -112,6 +119,7 @@ type SubMode =
   | 'main'
   | 'checkin'
   | 'checkin_done'
+  | 'questionnaire'
   | 'chat'
   | 'add_circle'
   | 'invite_created'
@@ -193,6 +201,18 @@ export function PatientPortal({
   useEffect(() => {
     loadMedicationsData();
   }, [loadMedicationsData]);
+
+  // Periodic questionnaires (PHQ-9 / GAD-7) — results are for the doctor, never shown here.
+  const [questionnaires, setQuestionnaires] = useState<QuestionnaireResult[]>([]);
+  const [activeQuestionnaire, setActiveQuestionnaire] = useState<QuestionnaireId | null>(null);
+  const [submittingQuestionnaire, setSubmittingQuestionnaire] = useState(false);
+  const loadQuestionnaires = useCallback(async () => {
+    const rows = await listQuestionnaires(subject.uid, 30).catch(() => [] as QuestionnaireResult[]);
+    setQuestionnaires(rows ?? []);
+  }, [subject.uid]);
+  useEffect(() => {
+    loadQuestionnaires();
+  }, [loadQuestionnaires]);
 
   // Chat state
   const [chatInput, setChatInput] = useState('');
@@ -324,10 +344,30 @@ export function PatientPortal({
     [profile.displayName, linksAsSubject, linksAsMember]
   );
 
+  const hasMedicationPlan = useMemo(() => {
+    const today = localDateId();
+    return medications.some((m) => {
+      const st = resolveEffectiveMedicationForDate(m, today).state;
+      return st === 'active' || st === 'tapering';
+    });
+  }, [medications]);
+
+  const dueQs = useMemo(
+    () => dueQuestionnaires(subject.protocolIds, questionnaires, localDateId()),
+    [subject.protocolIds, questionnaires]
+  );
+
   // Start daily check-in
   const startCheckin = () => {
     openGatedFeature(() => {
-      const qs = selectQuestions(subject.protocolIds, checkins);
+      // PHQ-9 item 9 above zero since the last safety question → ask the safety step today.
+      const lastSafetyDate = checkins.find((c) =>
+        c.answers?.some((a) => a.questionId === 'safety_passive' || a.questionId === 'cssrs_intent')
+      )?.date;
+      const forceSafety = questionnaires.some(
+        (r) => hasSelfHarmItem(r) && (!lastSafetyDate || r.date > lastSafetyDate)
+      );
+      const qs = selectQuestions(subject.protocolIds, checkins, { hasMedicationPlan, forceSafety });
       setCheckinQuestions(qs);
       setQIdx(0);
       setAnswers([]);
@@ -679,11 +719,29 @@ export function PatientPortal({
                   value={selectedVal}
                   locale={locale}
                   onSelect={(opt) => {
-                    // C-SSRS immediate red interrupt (AT-01)
-                    if (currentQ.id === 'cssrs_intent' && opt.value === 1) {
+                    // Safety step 2 (active thoughts) → immediate red interrupt (AT-01)
+                    if ((currentQ.id === 'safety_active' || currentQ.id === 'cssrs_intent') && opt.value === 1) {
                       const next = answers.filter((a) => a.questionId !== currentQ.id);
                       next.push({ questionId: currentQ.id, module: currentQ.module, value: 1 });
                       finalizeCheckin(next, openTextDraft);
+                      return;
+                    }
+                    // Safety step 1 "yes" → ask step 2 next; "no" → remove a step 2 added earlier.
+                    if (currentQ.id === 'safety_passive') {
+                      const follow = nextSafetyStep(currentQ.id, opt.value);
+                      setCheckinQuestions((prev) => {
+                        const without = prev.filter((q) => q.id !== 'safety_active');
+                        if (!follow) return without;
+                        const at = without.findIndex((q) => q.id === currentQ.id);
+                        return [...without.slice(0, at + 1), follow, ...without.slice(at + 1)];
+                      });
+                      if (!follow) {
+                        setAnswers((prev) => prev.filter((a) => a.questionId !== 'safety_active'));
+                      }
+                      const next = answers.filter((a) => a.questionId !== currentQ.id && a.questionId !== 'safety_active');
+                      next.push({ questionId: currentQ.id, module: currentQ.module, value: opt.value, label: locale === 'ar' ? labelArFor(opt) : opt.labelEn });
+                      setAnswers(next);
+                      setTimeout(() => setQIdx((i) => i + 1), 350);
                       return;
                     }
                     // If patient says they missed medication and has prescribed meds, keep step open to specify which one(s)!
@@ -856,6 +914,56 @@ export function PatientPortal({
           )}
         </div>
       </div>
+    );
+  }
+
+  // ─── Sub-screen: Periodic questionnaire ─────────────────────────────────────
+  if (subMode === 'questionnaire' && activeQuestionnaire) {
+    return (
+      <QuestionnaireFlow
+        instrument={activeQuestionnaire}
+        locale={locale}
+        submitting={submittingQuestionnaire}
+        onCancel={() => {
+          setActiveQuestionnaire(null);
+          setSubMode('main');
+        }}
+        onSubmit={async (items) => {
+          setSubmittingQuestionnaire(true);
+          try {
+            const total = items.reduce((a, b) => a + b, 0);
+            const result = { instrument: activeQuestionnaire, date: localDateId(), items, total };
+            await saveQuestionnaireResult(subject.uid, result);
+            if (hasSelfHarmItem(result)) {
+              // Amber alert to the doctor; tomorrow's (or today's next) check-in asks the safety step.
+              await createAlertAndNotifyRelatives({
+                subjectUid: subject.uid,
+                subjectName: profile.displayName,
+                country: profile.country,
+                level: 2,
+                reasons: ['PHQ-9 item 9 (thoughts of death or self-harm) above zero'],
+                source: 'rules',
+                safetyScreenShown: false,
+                relativesToNotify: [],
+              }).catch(() => {});
+            }
+            await loadQuestionnaires();
+            setActiveQuestionnaire(null);
+            setSubMode('main');
+            showToast(
+              hasSelfHarmItem(result)
+                ? locale === 'ar'
+                  ? byForm('شكرًا. لو محتاج تتكلم مع حد دلوقتي، زرار «محتاج مساعدة؟» فوق دايمًا موجود.', 'شكرًا. لو محتاجة تتكلمي مع حد دلوقتي، زرار «محتاجة مساعدة؟» فوق دايمًا موجود.')
+                  : 'Thank you. If you need to talk to someone now, the “Need help?” button is always at the top.'
+                : locale === 'ar'
+                ? 'شكرًا، إجاباتك اتبعتت لطبيبك.'
+                : 'Thank you — your answers were saved for your doctor.'
+            );
+          } finally {
+            setSubmittingQuestionnaire(false);
+          }
+        }}
+      />
     );
   }
 
@@ -1901,6 +2009,35 @@ export function PatientPortal({
                       )}
                     </Card>
 
+                    {dueQs.length > 0 && (
+                      <Card className="space-y-3 border-[var(--primary)]/30">
+                        <div>
+                          <h3 className="font-semibold text-[16px]">
+                            {locale === 'ar' ? 'أسئلة كل أسبوعين' : 'Two-week questions'}
+                          </h3>
+                          <p className="text-sm text-[var(--ink-2)]">
+                            {locale === 'ar'
+                              ? `${dueQs.length > 1 ? 'حوالي ٥ دقايق' : 'حوالي ٣ دقايق'} — بتساعد طبيبك يشوف الصورة كاملة.`
+                              : `About ${dueQs.length > 1 ? 5 : 3} minutes — helps your doctor see the full picture.`}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {dueQs.map((id) => (
+                            <Button
+                              key={id}
+                              variant="secondary"
+                              onClick={() => {
+                                setActiveQuestionnaire(id);
+                                setSubMode('questionnaire');
+                              }}
+                            >
+                              {QUESTIONNAIRES[id].name}
+                            </Button>
+                          ))}
+                        </div>
+                      </Card>
+                    )}
+
                     {/* Mobile-friendly colorful quick actions */}
                     <div className="grid grid-cols-2 gap-3">
                       <button
@@ -2248,57 +2385,10 @@ export function PatientPortal({
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                <Card className="space-y-3">
-                  <h3 className="font-semibold text-[var(--primary)]">{t(locale, 'S11_mood')}</h3>
-                  <div className="h-52" dir="ltr">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart data={chartData}>
-                        <defs>
-                          <linearGradient id="moodGradient" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="var(--primary)" stopOpacity={0.38} />
-                            <stop offset="95%" stopColor="var(--sage)" stopOpacity={0.03} />
-                          </linearGradient>
-                        </defs>
-                        <XAxis dataKey="date" tick={{ fontSize: 12, fill: 'var(--mute)' }} />
-                        <YAxis domain={[0, 10]} tick={{ fontSize: 12, fill: 'var(--mute)' }} />
-                        <Tooltip />
-                        <Area
-                          type="monotone"
-                          dataKey="mood"
-                          stroke="var(--primary)"
-                          fill="url(#moodGradient)"
-                          strokeWidth={2.5}
-                        />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  </div>
-                </Card>
-
-                <Card className="space-y-3">
-                  <h3 className="font-semibold text-[var(--warm)]">{t(locale, 'S11_sleep')}</h3>
-                  <div className="h-52" dir="ltr">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart data={chartData}>
-                        <defs>
-                          <linearGradient id="sleepGradient" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="var(--warm)" stopOpacity={0.38} />
-                            <stop offset="95%" stopColor="var(--lavender)" stopOpacity={0.04} />
-                          </linearGradient>
-                        </defs>
-                        <XAxis dataKey="date" tick={{ fontSize: 12, fill: 'var(--mute)' }} />
-                        <YAxis domain={[0, 14]} tick={{ fontSize: 12, fill: 'var(--mute)' }} />
-                        <Tooltip />
-                        <Area
-                          type="monotone"
-                          dataKey="sleep"
-                          stroke="var(--warm)"
-                          fill="url(#sleepGradient)"
-                          strokeWidth={2.5}
-                        />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  </div>
-                </Card>
+                <MoodTrendChart checkins={checkins} days={trendRange} locale={locale} />
+                <SleepBarsChart checkins={checkins} days={trendRange} locale={locale} />
+                <HabitsCalendar checkins={checkins} medicationLogs={medicationLogs} days={trendRange} locale={locale} />
+                <WhatHelpsCard checkins={checkins} locale={locale} />
               </div>
 
               {medicationLogs.length > 0 && (() => {

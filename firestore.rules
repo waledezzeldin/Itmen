@@ -226,6 +226,16 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidQuestionnaire(data) {
+      return data.keys().hasOnly(['instrument', 'date', 'items', 'total', 'createdAt']) &&
+        data.keys().hasAll(['instrument', 'date', 'items', 'total', 'createdAt']) &&
+        data.instrument in ['phq9', 'gad7'] &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^[0-9\\-]+$') &&
+        data.items is list && data.items.size() >= 7 && data.items.size() <= 9 &&
+        data.total is int && data.total >= 0 && data.total <= 27 &&
+        data.createdAt is timestamp;
+    }
+
     function isValidMessage(data) {
       return data.keys().hasAll(['role', 'text', 'riskLevel', 'dayKey', 'createdAt']) &&
         data.keys().hasOnly(['role', 'text', 'riskLevel', 'riskReason', 'dayKey', 'createdAt']) &&
@@ -723,6 +733,16 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['answers', 'scores', 'freeText', 'riskLevel', 'riskReasons', 'riskSource', 'missed', 'updatedAt']);
         allow delete: if isValidId(dateId) && (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid));
+      }
+
+      match /questionnaires/{qId} {
+        allow get: if isValidId(qId) && (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid) || isConsentedDoctor(subjectUid));
+        allow list: if isOwner(subjectUid) || isDemoDoctorOwner(subjectUid) || isConsentedDoctor(subjectUid);
+        allow create: if isValidId(qId) && isValidQuestionnaire(incoming()) &&
+          (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid)) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(qId) && (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid));
       }
 
       match /messages/{messageId} {

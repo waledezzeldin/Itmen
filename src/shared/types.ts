@@ -2,7 +2,25 @@ export type CountryCode = 'EG' | 'AE' | 'SA';
 export type Locale = 'ar' | 'en';
 export type Dialect = 'egyptian' | 'gulf' | 'msa' | 'english';
 export type RiskLevel = 0 | 1 | 2 | 3;
-export type ProtocolModuleId = 'mood' | 'depression' | 'anxiety' | 'bipolar' | 'risk';
+/**
+ * Check-in modules. 'mood' is the always-on core; 'risk' turns on the scheduled safety screen;
+ * 'lifestyle' tags the rotating eating/activity/social/sleep-quality items; 'side_effects' is
+ * switched on automatically when the doctor has recorded a medication plan.
+ */
+export type ProtocolModuleId =
+  | 'mood'
+  | 'depression'
+  | 'anxiety'
+  | 'panic'
+  | 'bipolar'
+  | 'psychosis'
+  | 'ocd'
+  | 'ptsd'
+  | 'substance'
+  | 'eating'
+  | 'side_effects'
+  | 'lifestyle'
+  | 'risk';
 export type LoginRole = 'client' | 'doctor' | 'admin';
 
 /**
@@ -156,10 +174,33 @@ export interface DeterministicScores {
   medicationTaken?: boolean;
   missedMedicationIds?: string[];
   missedMedicationNames?: string[];
+  /**
+   * Raw daily item values keyed by question id (e.g. dep_interest: 0..3). These are
+   * "daily indicators", NOT validated scale totals; thresholds are set by the clinical consultant.
+   */
+  indicators?: Record<string, number>;
+  /** Highest safety step answered "yes" today: 1 = passive wish, 2 = active thoughts. */
+  safetyStep?: number;
+  /** @deprecated legacy scaled single items (interest x2). Read only, for old check-ins. */
   phq2?: number;
+  /** @deprecated legacy scaled single item (nervous x2). */
   gad2?: number;
+  /** @deprecated legacy scaled single item (elevated x3). */
   asrm?: number;
+  /** True when active suicidal thoughts were reported (safety step 2, or legacy C-SSRS yes). */
   cssrsFlag?: boolean;
+}
+
+export type QuestionnaireId = 'phq9' | 'gad7';
+
+/** A full validated questionnaire taken periodically (outside the daily check-in). */
+export interface QuestionnaireResult {
+  id?: string;
+  instrument: QuestionnaireId;
+  date: string; // YYYY-MM-DD
+  items: number[];
+  total: number;
+  createdAt?: unknown;
 }
 
 export interface DailyCheckin {
