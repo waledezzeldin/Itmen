@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.etamman.app",
+      "sha256_cert_fingerprints": ["19:1D:54:20:7F:B2:BF:B8:AA:21:4A:44:EC:34:A6:C3:8A:B7:2F:7E:05:A8:70:2E:38:80:A3:0F:51:40:51:47"]
+    }
+  }
+]

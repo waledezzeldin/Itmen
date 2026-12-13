@@ -357,6 +357,9 @@ Relative observer reports: ${JSON.stringify(relativeReports.slice(0, 5))}`;
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
+    // Digital Asset Links for the Android app (com.etamman.app). express.static
+    // skips dot-folders by default, so serve /.well-known explicitly.
+    app.use('/.well-known', express.static(path.join(distPath, '.well-known')));
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
