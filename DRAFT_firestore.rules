@@ -279,6 +279,23 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidNotification(data) {
+      return data.keys().hasOnly(['recipientUid', 'kind', 'titleAr', 'titleEn', 'bodyAr', 'bodyEn', 'target', 'subjectUid', 'alertId', 'level', 'requiresAck', 'ackAt', 'readAt', 'attempts', 'nextAttemptAt', 'deliveries', 'createdAt']) &&
+        isValidId(data.recipientUid);
+    }
+
+    function isValidPushSubscription(data) {
+      return data.keys().hasAll(['endpoint', 'keys', 'createdAt']) &&
+        data.keys().hasOnly(['endpoint', 'keys', 'userAgent', 'createdAt']) &&
+        data.endpoint is string && data.endpoint.size() >= 10 && data.endpoint.size() <= 1000 &&
+        data.endpoint.matches('^https://.*') &&
+        data.keys is map && data.keys.keys().hasOnly(['p256dh', 'auth']) &&
+        data.keys.p256dh is string && data.keys.p256dh.size() <= 200 &&
+        data.keys.auth is string && data.keys.auth.size() <= 100 &&
+        (!('userAgent' in data) || (data.userAgent is string && data.userAgent.size() <= 200)) &&
+        data.createdAt is timestamp;
+    }
+
     function isValidAppointment(data) {
       return data.keys().hasAll(['at', 'doctorUid', 'doctorName', 'status', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['at', 'doctorUid', 'doctorName', 'status', 'notes', 'createdAt', 'updatedAt']) &&
@@ -606,6 +623,31 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'email', 'updatedAt']);
         allow delete: if isValidId(uid) && isOwner(uid);
       }
+
+      // Web Push device registrations; read by the server (Admin SDK) to deliver notifications.
+      match /pushSubscriptions/{subId} {
+        allow get, list: if isOwner(uid);
+        allow create: if isValidId(subId) && isOwner(uid) && isValidPushSubscription(incoming()) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(subId) && isOwner(uid);
+      }
+    }
+
+    // Inbox for every role. Created and delivered by the server only; the recipient can
+    // only mark an item read or acknowledged.
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isVerifiedUser() && existing().recipientUid == request.auth.uid;
+      allow list: if isVerifiedUser() && resource.data.recipientUid == request.auth.uid;
+      allow create: if false;
+      allow update: if isValidId(notificationId) && isVerifiedUser() &&
+        existing().recipientUid == request.auth.uid &&
+        isValidNotification(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['readAt', 'ackAt', 'nextAttemptAt']) &&
+        (!('readAt' in incoming().diff(existing()).affectedKeys()) || incoming().readAt == request.time) &&
+        (!('ackAt' in incoming().diff(existing()).affectedKeys()) || (incoming().ackAt == request.time && existing().get('ackAt', null) == null)) &&
+        (!('nextAttemptAt' in incoming().diff(existing()).affectedKeys()) || incoming().nextAttemptAt == null);
+      allow delete: if false;
     }
 
     match /doctors/{uid} {

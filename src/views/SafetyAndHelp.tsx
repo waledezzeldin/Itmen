@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Phone, MessageCircle, ShieldAlert, HeartHandshake, Users } from 'lucide-react';
 import { BUNDLED_SAFETY_CONFIG } from '../shared/safetyConfig';
-import { t } from '../shared/i18n';
-import { CareLink, CountryCode, Locale, PlatformConfig } from '../shared/types';
+import { byForm, t } from '../shared/i18n';
+import { AlertDispatchResult, CareLink, CountryCode, Locale, PlatformConfig } from '../shared/types';
 import { BottomSheet, Button, Card } from '../components/ui';
 
 export function HelpSheet({
@@ -115,7 +115,7 @@ export function SafetyScreen({
   country,
   platformConfig,
   relatives,
-  notifiedCount,
+  dispatch,
   onAfterSafety,
   onOpenChat,
 }: {
@@ -124,7 +124,8 @@ export function SafetyScreen({
   country: CountryCode;
   platformConfig?: PlatformConfig;
   relatives: CareLink[];
-  notifiedCount: number;
+  /** Real delivery result from the server; 'pending' while it is being sent. */
+  dispatch: AlertDispatchResult | 'pending' | null;
   onAfterSafety: () => void;
   onOpenChat: () => void;
 }) {
@@ -248,11 +249,30 @@ export function SafetyScreen({
           </a>
         </div>
 
-        {notifiedCount > 0 && (
-          <p className="text-center text-sm text-[var(--ink-2)] bg-[var(--surface)]/80 border border-[var(--line)] rounded-[14px] py-2.5 px-4">
-            {t(locale, 'S20_notified')}
-          </p>
-        )}
+        {(() => {
+          // Only claim what actually happened (open issue 2).
+          const ar = locale === 'ar';
+          let msg = '';
+          if (dispatch === 'pending') {
+            msg = ar ? 'بنبعت تنبيه لدايرتك دلوقتي…' : 'Sending an alert to your circle…';
+          } else if (dispatch && dispatch.deliveredCount > 0) {
+            msg = ar
+              ? `وصل تنبيه لـ ${dispatch.deliveredCount} من دايرتك (دكتورك أو الناس اللي ${byForm('اخترتهم', 'اخترتيهم')}).`
+              : `An alert reached ${dispatch.deliveredCount} ${dispatch.deliveredCount === 1 ? 'person' : 'people'} in your circle.`;
+          } else if (dispatch && dispatch.inAppOnlyCount > 0) {
+            msg = ar
+              ? byForm(
+                  'اتبعت تنبيه لدايرتك جوه التطبيق، وهيشوفوه أول ما يفتحوه. لو تقدر، كلّم حد منهم بنفسك دلوقتي.',
+                  'اتبعت تنبيه لدايرتك جوه التطبيق، وهيشوفوه أول ما يفتحوه. لو تقدري، كلّمي حد منهم بنفسك دلوقتي.'
+                )
+              : 'Your circle got an in-app alert and will see it when they open the app. If you can, call one of them yourself now.';
+          }
+          return msg ? (
+            <p className="text-center text-sm text-[var(--ink-2)] bg-[var(--surface)]/80 border border-[var(--line)] rounded-[14px] py-2.5 px-4" aria-live="polite">
+              {msg}
+            </p>
+          ) : null;
+        })()}
 
         <p className="text-center text-xs text-[var(--mute)]">{t(locale, 'notEmergencyFooter')}</p>
 

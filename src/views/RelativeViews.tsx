@@ -18,6 +18,7 @@ import {
   revokeLink,
   submitRelativeReport,
 } from '../lib/repository';
+import { acknowledgeNotificationsForAlert } from '../lib/notifications';
 import { submitRelativeConcernToAgent } from '../lib/agentClient';
 import { BackIcon, Button, Card, CheckinProgress } from '../components/ui';
 
@@ -119,6 +120,8 @@ export function RelativePortal({
             className="w-full"
             onClick={async () => {
               await acknowledgeRelativeAlertNotice(notice.id!);
+              // Also stops the server's 15-minute re-sends for this alert.
+              await acknowledgeNotificationsForAlert(notice.relativeUid, notice.alertId).catch(() => {});
               await onReload();
             }}
           >

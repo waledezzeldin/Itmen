@@ -9,6 +9,8 @@ import {
 } from 'recharts';
 import { HabitsCalendar, MoodTrendChart, SleepBarsChart, WhatHelpsCard } from '../components/PatientTrendCharts';
 import { QuestionnaireFlow } from '../components/QuestionnaireFlow';
+import { raiseAlert } from '../lib/alerts';
+import { notifyEvent } from '../lib/notifications';
 import { dueQuestionnaires, hasSelfHarmItem, QUESTIONNAIRES } from '../shared/questionnaires';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -57,6 +59,7 @@ import {
   PaymentMethod,
   AddressForm,
   PaymentRecord,
+  AlertDispatchResult,
   PlatformConfig,
   QuestionnaireId,
   QuestionnaireResult,
@@ -156,7 +159,7 @@ export function PatientPortal({
   isAdmin?: boolean;
   doctorActivePatientsCount?: number;
   supportingSignal?: number;
-  onTriggerSafety: (notifiedCount: number) => void;
+  onTriggerSafety: (dispatch?: Promise<AlertDispatchResult>) => void;
   onReload: () => Promise<void>;
   onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -451,27 +454,28 @@ export function PatientPortal({
         await loadMedicationsData();
       }
 
-      const consentedRelatives = subject.consent.alertTrustedContact ? activeRelatives : [];
       if (finalLevel >= 1) {
-        await createAlertAndNotifyRelatives({
-          subjectUid: subject.uid,
+        const dispatch = raiseAlert({
+          subject,
           subjectName: profile.displayName,
           country: profile.country,
           level: finalLevel as 1 | 2 | 3,
           reasons: allReasons.length > 0 ? allReasons : ['Elevated daily check-in signal'],
           source: llmLevel > rules.level ? 'combined' : 'rules',
           safetyScreenShown: finalLevel === 3,
-          relativesToNotify: consentedRelatives,
+          links: linksAsSubject,
         });
+        if (finalLevel === 3) {
+          // Show the safety screen now; delivery status fills in when the server answers.
+          setSubMode('main');
+          onTriggerSafety(dispatch);
+          dispatch.finally(() => onReload());
+          return;
+        }
+        await dispatch;
       }
 
       await onReload();
-
-      if (finalLevel === 3) {
-        setSubMode('main');
-        onTriggerSafety(consentedRelatives.length + (activeDoctor ? 1 : 0));
-        return;
-      }
 
       setCheckinWasOrange(finalLevel === 2);
       const refl = await fetchCheckinReflection({
@@ -526,24 +530,23 @@ export function PatientPortal({
         });
       }
 
-      const consentedRelatives = subject.consent.alertTrustedContact ? activeRelatives : [];
       if (finalLevel >= 1) {
-        await createAlertAndNotifyRelatives({
-          subjectUid: subject.uid,
+        const dispatch = raiseAlert({
+          subject,
           subjectName: profile.displayName,
           country: profile.country,
           level: finalLevel as 1 | 2 | 3,
           reasons: [...ruleEval.reasons, ...(agentRes.llmReason ? [agentRes.llmReason] : [])],
           source: agentRes.llmRiskLevel > ruleEval.level ? 'combined' : 'rules',
           safetyScreenShown: finalLevel === 3,
-          relativesToNotify: consentedRelatives,
+          links: linksAsSubject,
         });
-      }
-
-      if (finalLevel === 3) {
-        await onReload();
-        onTriggerSafety(consentedRelatives.length + (activeDoctor ? 1 : 0));
-        return;
+        if (finalLevel === 3) {
+          onTriggerSafety(dispatch);
+          dispatch.finally(() => onReload());
+          return;
+        }
+        await dispatch;
       }
 
       if (agentRes.needsFollowupClarification || finalLevel === 2) {
@@ -936,15 +939,15 @@ export function PatientPortal({
             await saveQuestionnaireResult(subject.uid, result);
             if (hasSelfHarmItem(result)) {
               // Amber alert to the doctor; tomorrow's (or today's next) check-in asks the safety step.
-              await createAlertAndNotifyRelatives({
-                subjectUid: subject.uid,
+              await raiseAlert({
+                subject,
                 subjectName: profile.displayName,
                 country: profile.country,
                 level: 2,
                 reasons: ['PHQ-9 item 9 (thoughts of death or self-harm) above zero'],
                 source: 'rules',
                 safetyScreenShown: false,
-                relativesToNotify: [],
+                links: linksAsSubject,
               }).catch(() => {});
             }
             await loadQuestionnaires();
@@ -1101,7 +1104,18 @@ export function PatientPortal({
                 className="flex-1"
                 onClick={() => {
                   setPendingClarification(false);
-                  onTriggerSafety(activeRelatives.length + (activeDoctor ? 1 : 0));
+                  onTriggerSafety(
+                    raiseAlert({
+                      subject,
+                      subjectName: profile.displayName,
+                      country: profile.country,
+                      level: 3,
+                      reasons: ['Confirmed thoughts of self-harm in chat follow-up'],
+                      source: 'rules',
+                      safetyScreenShown: true,
+                      links: linksAsSubject,
+                    })
+                  );
                 }}
               >
                 {locale === 'ar' ? 'أيوه' : 'Yes'}
@@ -2094,11 +2108,8 @@ export function PatientPortal({
                       entry.status === 'missed' &&
                       (entry.missedReason === 'side_effects' || entry.isTapering)
                     ) {
-                      const consentedRelatives = subject.consent.alertTrustedContact
-                        ? activeRelatives
-                        : [];
-                      await createAlertAndNotifyRelatives({
-                        subjectUid: subject.uid,
+                      await raiseAlert({
+                        subject,
                         subjectName: profile.displayName,
                         country: profile.country,
                         level: 1,
@@ -2109,12 +2120,12 @@ export function PatientPortal({
                         ],
                         source: 'rules',
                         safetyScreenShown: false,
-                        relativesToNotify: consentedRelatives,
+                        links: linksAsSubject,
                       }).catch(() => {});
                       showToast(
                         locale === 'ar'
-                          ? 'تم تسجيل الجرعة وإخطار طبيبك للمتابعة.'
-                          : 'Saved — your doctor has been alerted to review this.'
+                          ? 'اتسجّلت الجرعة، وطبيبك هيشوف ده في ملفك.'
+                          : 'Saved — your doctor will see this in your record.'
                       );
                     } else {
                       showToast(
@@ -2164,6 +2175,7 @@ export function PatientPortal({
                         className="flex-1"
                         onClick={async () => {
                           await confirmLinkInvite(subject.uid, pl, true);
+                          notifyEvent({ type: 'circle_joined', linkId: pl.id });
                           showToast(locale === 'ar' ? `${pl.memberName} بقى في دايرتك` : `${pl.memberName} added`);
                           await onReload();
                         }}

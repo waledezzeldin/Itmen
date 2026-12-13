@@ -255,6 +255,65 @@ export interface RelativeAlertNotice {
   updatedAt?: unknown;
 }
 
+export type NotificationKind =
+  | 'safety_alert_relative'
+  | 'clinical_alert_doctor'
+  | 'relative_concern_doctor'
+  | 'appointment_scheduled'
+  | 'medication_plan_updated'
+  | 'report_request_relative'
+  | 'checkin_reminder'
+  | 'doctor_application'
+  | 'doctor_verification_result'
+  | 'circle_joined';
+
+export interface NotificationDelivery {
+  channel: 'push' | 'sms' | 'whatsapp';
+  status: 'sent' | 'failed' | 'skipped';
+  attempt: number;
+  at: string; // ISO time
+  detail?: string;
+}
+
+/**
+ * In-app inbox item for any role (notifications/{id}). Written by the server only;
+ * the recipient may only mark it read or acknowledged. Relative notifications never carry
+ * clinical data (no level, scores or reasons) — only who needs a call and the emergency number.
+ */
+export interface AppNotification {
+  id?: string;
+  recipientUid: string;
+  kind: NotificationKind;
+  titleAr: string;
+  titleEn: string;
+  bodyAr: string;
+  bodyEn: string;
+  /** In-app route hint, e.g. "patient:<uid>" for doctors or "supporting" for relatives. */
+  target?: string;
+  subjectUid?: string;
+  alertId?: string;
+  /** Doctor/clinical notifications only. */
+  level?: 1 | 2 | 3;
+  requiresAck: boolean;
+  ackAt?: unknown;
+  readAt?: unknown;
+  attempts: number;
+  nextAttemptAt?: string | null;
+  deliveries: NotificationDelivery[];
+  createdAt?: unknown;
+}
+
+/** What the server actually delivered for one alert (shown honestly on the safety screen). */
+export interface AlertDispatchResult {
+  ok: boolean;
+  /** People who got at least one push, SMS or WhatsApp. */
+  deliveredCount: number;
+  /** People who only got an in-app notice (they see it when they open the app). */
+  inAppOnlyCount: number;
+  recipientCount: number;
+  reason?: string;
+}
+
 export interface Appointment {
   id?: string;
   at: string;

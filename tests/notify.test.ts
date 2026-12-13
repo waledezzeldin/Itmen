@@ -1,0 +1,278 @@
+import { describe, it, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { buildMessage, type Person } from '../server/notify/messages.ts';
+import { channelConfig, isE164, sendSms } from '../server/notify/channels.ts';
+import { dispatchAlert, dispatchEvent, runCron, NotifyError, MAX_ATTEMPTS } from '../server/notify/dispatch.ts';
+
+// ─── Minimal in-memory Firestore covering what server/notify uses ────────────
+
+type Data = Record<string, any>;
+class FakeDb {
+  store = new Map<string, Data>();
+  private auto = 0;
+  private resolve(v: any, prev: any): any {
+    const name = v?.constructor?.name;
+    if (name === 'ArrayUnionTransform') return [...(Array.isArray(prev) ? prev : []), ...v.elements];
+    if (name === 'ServerTimestampTransform') return { toMillis: () => Date.now(), toDate: () => new Date() };
+    return v;
+  }
+  doc(path: string): any {
+    const db = this;
+    const id = path.split('/').pop()!;
+    const ref: any = {
+      id,
+      path,
+      async get() {
+        const d = db.store.get(path);
+        return { exists: !!d, id, ref, data: () => (d ? { ...d } : undefined) };
+      },
+      async create(data: Data) {
+        if (db.store.has(path)) throw Object.assign(new Error('exists'), { code: 6 });
+        const out: Data = {};
+        for (const [k, v] of Object.entries(data)) out[k] = db.resolve(v, undefined);
+        db.store.set(path, out);
+      },
+      async update(data: Data) {
+        const cur = db.store.get(path);
+        if (!cur) throw new Error(`no doc ${path}`);
+        for (const [k, v] of Object.entries(data)) cur[k] = db.resolve(v, cur[k]);
+      },
+      async delete() {
+        db.store.delete(path);
+      },
+    };
+    return ref;
+  }
+  collection(path: string): any {
+    const db = this;
+    const filters: [string, string, any][] = [];
+    let max = Infinity;
+    const q: any = {
+      doc: () => db.doc(`${path}/auto${++db.auto}`),
+      where(f: string, op: string, v: any) {
+        filters.push([f, op, v]);
+        return q;
+      },
+      limit(n: number) {
+        max = n;
+        return q;
+      },
+      async get() {
+        const depth = path.split('/').length + 1;
+        const docs = [...db.store.entries()]
+          .filter(([p]) => p.startsWith(`${path}/`) && p.split('/').length === depth)
+          .filter(([, d]) =>
+            filters.every(([f, op, v]) => {
+              const x = d[f];
+              if (op === '==') return x === v;
+              if (typeof x !== typeof v) return false;
+              if (op === '<=') return x <= v;
+              if (op === '>=') return x >= v;
+              return false;
+            })
+          )
+          .slice(0, max)
+          .map(([p, d]) => ({ id: p.split('/').pop(), data: () => ({ ...d }), ref: db.doc(p) }));
+        return { docs };
+      },
+    };
+    return q;
+  }
+}
+
+const fakeAuth: any = { getUser: async () => ({ phoneNumber: null }) };
+
+function seed(db: FakeDb, opts: { shareWithDoctor?: boolean; alertTrusted?: boolean; level?: 1 | 2 | 3; source?: string } = {}) {
+  const S = 'subj1';
+  db.store.set(`subjects/${S}`, {
+    uid: S,
+    displayName: 'Mona',
+    country: 'EG',
+    consent: { shareWithDoctor: opts.shareWithDoctor ?? true, alertTrustedContact: opts.alertTrusted ?? true },
+  });
+  db.store.set(`users/${S}`, { displayName: 'Mona', locale: 'ar', addressForm: 'female', country: 'EG' });
+  db.store.set('users/doc1', { displayName: 'Dr Sami', locale: 'en', addressForm: 'male', country: 'EG' });
+  db.store.set('users/rel1', { displayName: 'Ali', locale: 'ar', addressForm: 'male', country: 'EG' });
+  db.store.set('users/rel2', { displayName: 'Hoda', locale: 'ar', addressForm: 'female', country: 'EG' });
+  const link = (m: string, type: string, receiveAlerts = true, status = 'active') => ({
+    id: `${S}_${m}_${type}`,
+    subjectUid: S,
+    memberUid: m,
+    subjectName: 'Mona',
+    memberName: m,
+    type,
+    status,
+    permissions: { receiveAlerts, submitReports: true, viewReportContentBySubject: false },
+  });
+  db.store.set(`links/${S}_doc1_doctor`, link('doc1', 'doctor'));
+  db.store.set(`links/${S}_rel1_relative`, link('rel1', 'relative'));
+  db.store.set(`links/${S}_rel2_relative`, link('rel2', 'relative', false)); // opted out of alerts
+  db.store.set(`subjects/${S}/alerts/a1`, {
+    level: opts.level ?? 3,
+    reasons: ['Safety screen: active thoughts of ending life'],
+    source: opts.source ?? 'rules',
+    deliveries: [],
+  });
+  return S;
+}
+
+const notifs = (db: FakeDb): Data[] => [...db.store.entries()].filter(([p]) => p.startsWith('notifications/')).map(([p, d]) => ({ id: p.split('/')[1], ...d }));
+
+// ─── Messages ────────────────────────────────────────────────────────────────
+
+describe('notify messages', () => {
+  const rel = (form: Person['form']): Person => ({ name: 'Ali', locale: 'ar', form, country: 'EG' });
+  const subj = (form: Person['form']): Person => ({ name: 'Mona', locale: 'ar', form, country: 'EG' });
+
+  it('relative safety alert uses both address forms and never includes clinical detail', () => {
+    const m = buildMessage({ kind: 'safety_alert_relative', recipient: rel('female'), subject: subj('female'), emergencyNumber: '123' });
+    assert.match(m.bodyAr, /كلّميها/);
+    assert.match(m.bodyAr, /اتصلي/);
+    assert.match(m.bodyAr, /123/);
+    const m2 = buildMessage({ kind: 'safety_alert_relative', recipient: rel('male'), subject: subj('male'), emergencyNumber: '123' });
+    assert.match(m2.bodyAr, /كلّمه/);
+    for (const t of [m.bodyAr, m.bodyEn, m.outBody]) assert.doesNotMatch(t, /level|مستوى|thoughts|أفكار/i);
+  });
+
+  it('doctor alert keeps reasons in the app but not in push/SMS text', () => {
+    const m = buildMessage({
+      kind: 'clinical_alert_doctor',
+      recipient: { name: 'Dr', locale: 'en', form: 'male', country: 'EG' },
+      subject: subj('female'),
+      level: 3,
+      reasons: ['Safety screen: active thoughts of ending life'],
+    });
+    assert.match(m.bodyEn, /active thoughts/);
+    assert.doesNotMatch(m.outBody, /active thoughts/);
+    assert.match(m.outTitle, /Red/);
+  });
+});
+
+describe('notify channels', () => {
+  it('reports skipped, never sent, when a channel is not configured', async () => {
+    delete process.env.TWILIO_ACCOUNT_SID;
+    assert.equal(channelConfig().sms, false);
+    const r = await sendSms('+201001234567', 'x');
+    assert.equal(r.status, 'skipped');
+  });
+  it('validates E.164 phone numbers', () => {
+    assert.ok(isE164('+201001234567'));
+    assert.ok(!isE164('01001234567'));
+    assert.ok(!isE164(null));
+  });
+});
+
+// ─── Dispatch ────────────────────────────────────────────────────────────────
+
+describe('notify dispatchAlert', () => {
+  let db: FakeDb;
+  beforeEach(() => {
+    db = new FakeDb();
+  });
+
+  it('red alert: doctor + consenting relatives get an inbox item that needs acknowledgement', async () => {
+    const S = seed(db);
+    const r = await dispatchAlert({ db: db as any, auth: fakeAuth }, S, S, 'a1');
+    assert.equal(r.recipientCount, 2); // doctor + rel1 (rel2 opted out)
+    assert.equal(r.deliveredCount, 0); // no channel configured → nothing claimed as delivered
+    assert.equal(r.inAppOnlyCount, 2);
+    const items = notifs(db);
+    assert.deepEqual(items.map((n) => n.recipientUid).sort(), ['doc1', 'rel1']);
+    const relItem = items.find((n) => n.recipientUid === 'rel1')!;
+    assert.equal(relItem.kind, 'safety_alert_relative');
+    assert.equal(relItem.level, undefined, 'relatives never get the risk level');
+    assert.equal(relItem.requiresAck, true);
+    assert.ok(relItem.nextAttemptAt, 'red alerts are scheduled for re-send');
+    const docItem = items.find((n) => n.recipientUid === 'doc1')!;
+    assert.equal(docItem.level, 3);
+    const alert = db.store.get(`subjects/${S}/alerts/a1`)!;
+    assert.ok(alert.deliveries.every((d: string) => !/=sent/.test(d)), 'alert never records a fake delivery');
+  });
+
+  it('is idempotent: dispatching the same alert twice does not duplicate notifications', async () => {
+    const S = seed(db);
+    await dispatchAlert({ db: db as any, auth: fakeAuth }, S, S, 'a1');
+    await dispatchAlert({ db: db as any, auth: fakeAuth }, S, S, 'a1');
+    assert.equal(notifs(db).length, 2);
+  });
+
+  it('respects consent: no doctor without shareWithDoctor, no relatives without alertTrustedContact', async () => {
+    const S = seed(db, { shareWithDoctor: false, alertTrusted: false });
+    const r = await dispatchAlert({ db: db as any, auth: fakeAuth }, S, S, 'a1');
+    assert.equal(r.recipientCount, 0);
+    assert.equal(notifs(db).length, 0);
+  });
+
+  it('orange alert goes to the doctor only, without re-sends', async () => {
+    const S = seed(db, { level: 2 });
+    await dispatchAlert({ db: db as any, auth: fakeAuth }, S, S, 'a1');
+    const items = notifs(db);
+    assert.deepEqual(items.map((n) => n.recipientUid), ['doc1']);
+    assert.equal(items[0].requiresAck, false);
+    assert.equal(items[0].nextAttemptAt ?? null, null);
+  });
+
+  it('rejects callers who are not the patient or their relative', async () => {
+    const S = seed(db);
+    await assert.rejects(dispatchAlert({ db: db as any, auth: fakeAuth }, 'stranger', S, 'a1'), (e: unknown) => e instanceof NotifyError && e.status === 403);
+    // A relative may only dispatch their own concern alerts.
+    await assert.rejects(dispatchAlert({ db: db as any, auth: fakeAuth }, 'rel1', S, 'a1'), (e: unknown) => e instanceof NotifyError && e.status === 403);
+  });
+
+  it('relative concern alert reaches the doctor, not other relatives', async () => {
+    const S = seed(db, { source: 'relative_concern' });
+    await dispatchAlert({ db: db as any, auth: fakeAuth }, 'rel1', S, 'a1');
+    const items = notifs(db);
+    assert.deepEqual(items.map((n) => n.recipientUid), ['doc1']);
+    assert.equal(items[0].kind, 'relative_concern_doctor');
+  });
+});
+
+describe('notify runCron escalation', () => {
+  it('re-sends unacknowledged red alerts and stops once acknowledged', async () => {
+    const db = new FakeDb();
+    const S = seed(db);
+    await dispatchAlert({ db: db as any, auth: fakeAuth }, S, S, 'a1');
+    const later = new Date(Date.now() + 16 * 60_000);
+    const r1 = await runCron({ db: db as any, auth: fakeAuth }, later);
+    assert.equal(r1.resent, 2);
+    assert.ok(notifs(db).every((n) => n.attempts === 2));
+
+    // Relative acknowledges, doctor acknowledges the alert itself.
+    await db.doc(`notifications/alert_a1_rel1`).update({ ackAt: { toMillis: () => 1 } });
+    await db.doc(`subjects/${S}/alerts/a1`).update({ ackAt: new Date().toISOString() });
+    const r2 = await runCron({ db: db as any, auth: fakeAuth }, new Date(later.getTime() + 16 * 60_000));
+    assert.equal(r2.resent, 0);
+    assert.equal(r2.stopped, 2);
+    assert.ok(notifs(db).every((n) => n.nextAttemptAt === null));
+  });
+
+  it('gives up after the maximum number of attempts', async () => {
+    const db = new FakeDb();
+    const S = seed(db);
+    await dispatchAlert({ db: db as any, auth: fakeAuth }, S, S, 'a1');
+    let t = Date.now();
+    for (let i = 0; i < MAX_ATTEMPTS + 2; i++) {
+      t += 16 * 60_000;
+      await runCron({ db: db as any, auth: fakeAuth }, new Date(t));
+    }
+    assert.ok(notifs(db).every((n) => n.attempts === MAX_ATTEMPTS && n.nextAttemptAt === null));
+  });
+});
+
+describe('notify dispatchEvent', () => {
+  it('only the patient’s doctor can announce an appointment', async () => {
+    const db = new FakeDb();
+    const S = seed(db);
+    await db.doc(`subjects/${S}`).update({ nextAppointmentAt: '2026-12-20T10:00:00.000Z' });
+    await assert.rejects(
+      dispatchEvent({ db: db as any, auth: fakeAuth }, 'rel1', undefined, { type: 'appointment_scheduled', subjectUid: S }),
+      (e: unknown) => e instanceof NotifyError && e.status === 403
+    );
+    const ok = await dispatchEvent({ db: db as any, auth: fakeAuth }, 'doc1', undefined, { type: 'appointment_scheduled', subjectUid: S });
+    assert.equal(ok.sent, 1);
+    const n = notifs(db)[0];
+    assert.equal(n.recipientUid, S);
+    assert.equal(n.kind, 'appointment_scheduled');
+  });
+});

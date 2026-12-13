@@ -49,6 +49,7 @@ import {
   updateMedicationDetails,
 } from '../lib/repository';
 import { Button, Card } from './ui';
+import { notifyEvent } from '../lib/notifications';
 
 const COMMON_MED_SUGGESTIONS = [
   'Sertraline (Lustral)',
@@ -252,6 +253,7 @@ export function DoctorMedicationsPanel({
       }
       setShowForm(false);
       setEditingMed(null);
+      notifyEvent({ type: 'medication_plan_updated', subjectUid });
       await onChanged();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to save medication');
@@ -305,6 +307,7 @@ export function DoctorMedicationsPanel({
         );
       }
       setTaperTarget(null);
+      notifyEvent({ type: 'medication_plan_updated', subjectUid });
       await onChanged();
     } catch (err) {
       setTaperError(err instanceof Error ? err.message : 'Failed to update medication plan');
@@ -1072,7 +1075,8 @@ export function DoctorMedicationsPanel({
                               ? `تم إلغاء التخفيف وإعادة ${med.name} لجرعته الأساسية.`
                               : `Taper cancelled. ${med.name} returned to base dose.`
                           );
-                          await onChanged();
+                          notifyEvent({ type: 'medication_plan_updated', subjectUid });
+      await onChanged();
                         }}
                         className="min-h-[36px] px-2.5 text-xs"
                       >

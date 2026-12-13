@@ -79,6 +79,7 @@ import {
   QuestionnaireTrendChart,
 } from '../components/DoctorTrendCharts';
 import { isModuleSelectable, MODULE_CATALOGUE } from '../shared/questionBank';
+import { acknowledgeNotificationsForAlert, notifyEvent } from '../lib/notifications';
 import { generatePreVisitSummary } from '../lib/agentClient';
 import { DoctorMedicationsPanel } from '../components/DoctorMedicationsPanel';
 import { BackIcon, Button, Card, RiskBadge } from '../components/ui';
@@ -318,6 +319,7 @@ export function DoctorPortal({
                   country: profile.country,
                   clinicName: clinicName.trim(),
                 });
+                notifyEvent({ type: 'doctor_application' });
                 await loadDoctorAndRows();
               } finally {
                 setRegSaving(false);
@@ -823,6 +825,7 @@ export function DoctorPortal({
                             className="w-full min-h-[42px] text-sm"
                             onClick={async () => {
                               await acknowledgeAlert(subj.uid, al.id!, profile.uid, ackNote, ackCalled);
+                              await acknowledgeNotificationsForAlert(profile.uid, al.id!).catch(() => {});
                               const refreshed = await listAlertsForSubject(subj.uid, false);
                               setAlerts(refreshed);
                             }}
@@ -929,6 +932,7 @@ export function DoctorPortal({
                       doctorName: profile.displayName,
                       at: iso,
                     });
+                    notifyEvent({ type: 'appointment_scheduled', subjectUid: subj.uid });
                     setActiveRow({ ...activeRow, subject: { ...subj, nextAppointmentAt: iso } });
                   }}
                 >

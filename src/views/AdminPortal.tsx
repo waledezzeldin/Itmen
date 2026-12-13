@@ -66,6 +66,7 @@ import {
   upsertSubscriptionPlan,
   verifyOrRejectDoctor,
 } from '../lib/repository';
+import { notifyEvent } from '../lib/notifications';
 import { Button, Card } from '../components/ui';
 
 type AdminTab = 'business' | 'payments' | 'verify' | 'admins' | 'config' | 'audit';
@@ -1437,6 +1438,7 @@ export function AdminPortal({
                               className="min-h-[40px] px-3 text-sm"
                               onClick={async () => {
                                 await verifyOrRejectDoctor(d.uid, adminUid, true);
+                                notifyEvent({ type: 'doctor_verification_result', doctorUid: d.uid });
                                 await loadAll();
                               }}
                             >
@@ -1450,6 +1452,7 @@ export function AdminPortal({
                               className="min-h-[40px] px-3 text-sm"
                               onClick={async () => {
                                 await verifyOrRejectDoctor(d.uid, adminUid, false, 'License mismatch');
+                                notifyEvent({ type: 'doctor_verification_result', doctorUid: d.uid });
                                 await loadAll();
                               }}
                             >

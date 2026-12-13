@@ -31,6 +31,7 @@ import { BUNDLED_SAFETY_CONFIG, CONSENT_VERSION } from './shared/safetyConfig';
 import { setAddressForm, t } from './shared/i18n';
 import {
   AdminMember,
+  AlertDispatchResult,
   CareLink,
   ChatMessage,
   DailyCheckin,
@@ -42,6 +43,9 @@ import {
   UserProfile,
 } from './shared/types';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { NotificationCenter } from './components/NotificationCenter';
+import { subscribeRelativeNotices } from './lib/notifications';
+import { raiseAlert } from './lib/alerts';
 import { Button, Card, HelpButton } from './components/ui';
 import {
   DoctorQuickOnboarding,
@@ -119,7 +123,13 @@ function MainApp() {
   // Safety & Help overlays
   const [helpOpen, setHelpOpen] = useState(false);
   const [safetyOpen, setSafetyOpen] = useState(false);
-  const [safetyNotifiedCount, setSafetyNotifiedCount] = useState(0);
+  /** What the server actually delivered for the alert behind the open safety screen. */
+  const [safetyDispatch, setSafetyDispatch] = useState<AlertDispatchResult | 'pending' | null>(null);
+  const openSafety = useCallback((dispatch?: Promise<AlertDispatchResult>) => {
+    setSafetyOpen(true);
+    setSafetyDispatch(dispatch ? 'pending' : null);
+    dispatch?.then(setSafetyDispatch).catch(() => setSafetyDispatch(null));
+  }, []);
 
   const updateLoginRole = useCallback((nextRole: LoginRole) => {
     setLoginRole(nextRole);
@@ -199,6 +209,12 @@ function MainApp() {
     setHelpOpen(false);
     setSafetyOpen(false);
   }, []);
+
+  // Live relative safety notices, so a red alert shows without reloading.
+  useEffect(() => {
+    if (!user || loginRole !== 'client') return;
+    return subscribeRelativeNotices(user.uid, setRelativeAlerts);
+  }, [user, loginRole]);
 
   // Auth listener
   useEffect(() => {
@@ -843,6 +859,7 @@ function MainApp() {
 
           {/* Zone 2 & 3: Sign Out & C03 HelpButton (no in-app role switching) */}
           <div className="flex items-center gap-2 shrink-0">
+            {user && <NotificationCenter uid={user.uid} locale={activeLocale} />}
             <button
               type="button"
               onClick={() => signOut(auth)}
@@ -981,10 +998,7 @@ function MainApp() {
               ).length
             }
             supportingSignal={supportingSignal}
-            onTriggerSafety={(notifiedCount) => {
-              setSafetyNotifiedCount(notifiedCount);
-              setSafetyOpen(true);
-            }}
+            onTriggerSafety={openSafety}
             onReload={() => loadAllUserData(user, 'client')}
             onUpdateProfile={async (patch) => {
               const merged = { ...profile, ...patch };
@@ -1026,8 +1040,23 @@ function MainApp() {
           platformConfig={countryCfg}
           relatives={activeRelatives}
           onTriggerDanger={() => {
-            setSafetyNotifiedCount(0);
-            setSafetyOpen(true);
+            // "I'm in danger" is a red trigger: alert the circle, not only show the screen.
+            if (loginRole === 'client' && subject && user && subject.uid === user.uid) {
+              openSafety(
+                raiseAlert({
+                  subject,
+                  subjectName: profile.displayName,
+                  country: profile.country,
+                  level: 3,
+                  reasons: ['User pressed "I am in danger" in Help'],
+                  source: 'rules',
+                  safetyScreenShown: true,
+                  links: linksAsSubject,
+                })
+              );
+            } else {
+              openSafety();
+            }
           }}
           onOpenChat={() => setHelpOpen(false)}
         />
@@ -1041,7 +1070,7 @@ function MainApp() {
           country={profile.country}
           platformConfig={countryCfg}
           relatives={activeRelatives}
-          notifiedCount={safetyNotifiedCount}
+          dispatch={safetyDispatch}
           onAfterSafety={() => setSafetyOpen(false)}
           onOpenChat={() => setSafetyOpen(false)}
         />

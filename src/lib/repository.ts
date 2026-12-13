@@ -54,6 +54,7 @@ import {
   UserProfile,
 } from '../shared/types';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { notifyAlert, notifyEvent } from './notifications';
 
 function makeSafeId(prefix = 'id'): string {
   const rand = Math.random().toString(36).slice(2, 10);
@@ -397,13 +398,13 @@ export async function createAlertAndNotifyRelatives(params: {
   const alertId = makeSafeId('alrt');
   const path = `subjects/${params.subjectUid}/alerts/${alertId}`;
   try {
-    const deliveries = params.relativesToNotify.map((r) => `relative:${r.memberName}`);
+    // Delivery status is recorded by the server after it actually delivers (server/notify).
     await setDoc(doc(db, 'subjects', params.subjectUid, 'alerts', alertId), {
       level: params.level,
       reasons: params.reasons.slice(0, 10),
       source: params.source,
       safetyScreenShown: params.safetyScreenShown,
-      deliveries: deliveries.slice(0, 10),
+      deliveries: [],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -636,6 +637,8 @@ export async function acceptInviteCode(params: {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      // Tell the patient someone accepted and is waiting for confirmation.
+      notifyEvent({ type: 'circle_joined', linkId });
     } else {
       // Patient accepting doctor's invite creates active doctor link directly
       const linkId = `${params.acceptorUid}_${invite.creatorUid}_doctor`;
@@ -654,6 +657,7 @@ export async function acceptInviteCode(params: {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      notifyEvent({ type: 'circle_joined', linkId });
     }
 
     return { ...invite, status: 'accepted', acceptedByUid: params.acceptorUid, acceptedByName: params.acceptorName };
@@ -788,10 +792,12 @@ export async function submitRelativeReport(
         reasons: report.riskReasons.slice(0, 10),
         source: 'relative_concern',
         safetyScreenShown: false,
-        deliveries: ['doctor'],
+        deliveries: [],
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      // Server delivers it to the patient's doctor (push / SMS for red) and records the status.
+      void notifyAlert(subjectUid, alertId, 0);
     }
     return id;
   } catch (err) {
