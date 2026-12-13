@@ -1,0 +1,154 @@
+name: CI/CD — Test, Staging & Production
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  # ──────────────────────────────────────────────────────────────────────────
+  # Mandatory Quality Gate — runs BEFORE every Staging and Production deploy
+  # ──────────────────────────────────────────────────────────────────────────
+  test:
+    name: Type-check, Rules Lint, Unit Tests & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun (for fast locked install via bun.lock)
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Verify DRAFT_firestore.rules and firestore.rules stay identical
+        run: diff -u DRAFT_firestore.rules firestore.rules
+
+      - name: Type-check (tsc --noEmit)
+        run: npm run lint
+
+      - name: Lint Firestore security rules
+        run: npm run lint:rules
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run build
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # Pull Request → deploy to https://staging.etamman.com
+  # ──────────────────────────────────────────────────────────────────────────
+  deploy-staging:
+    name: Deploy to staging.etamman.com
+    needs: test
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: https://staging.etamman.com
+    concurrency:
+      group: deploy-staging
+      cancel-in-progress: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Setup gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy Cloud Run (staging)
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ vars.CLOUD_RUN_SERVICE || 'itmen-staging' }}
+          region: ${{ vars.GCP_REGION || 'europe-west2' }}
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          source: .
+          flags: --allow-unauthenticated
+          env_vars: |
+            NODE_ENV=production
+            APP_URL=https://staging.etamman.com
+            AI_PROVIDER=${{ vars.AI_PROVIDER || 'gemini' }}
+            AI_MODEL=${{ vars.AI_MODEL || 'gemini-4-hydrogen' }}
+            AI_PAID_TIER=${{ vars.AI_PAID_TIER || 'false' }}
+          secrets: |
+            GEMINI_API_KEY=GEMINI_API_KEY:latest
+
+      - name: Deploy Firestore rules (staging, optional)
+        if: ${{ secrets.FIREBASE_PROJECT_ID != '' }}
+        run: |
+          npx --yes firebase-tools@latest deploy \
+            --only firestore:rules \
+            --project "${{ secrets.FIREBASE_PROJECT_ID }}" \
+            --non-interactive
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # Merge to main → deploy automatically to https://etamman.com
+  # ──────────────────────────────────────────────────────────────────────────
+  deploy-production:
+    name: Deploy to etamman.com
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://etamman.com
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Setup gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy Cloud Run (production)
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ vars.CLOUD_RUN_SERVICE || 'itmen-prod' }}
+          region: ${{ vars.GCP_REGION || 'europe-west2' }}
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+          source: .
+          flags: --allow-unauthenticated
+          env_vars: |
+            NODE_ENV=production
+            APP_URL=https://etamman.com
+            AI_PROVIDER=${{ vars.AI_PROVIDER || 'gemini' }}
+            AI_MODEL=${{ vars.AI_MODEL || 'gemini-4-hydrogen' }}
+            AI_PAID_TIER=${{ vars.AI_PAID_TIER || 'false' }}
+          secrets: |
+            GEMINI_API_KEY=GEMINI_API_KEY:latest
+
+      - name: Deploy Firestore rules (production, optional)
+        if: ${{ secrets.FIREBASE_PROJECT_ID != '' }}
+        run: |
+          npx --yes firebase-tools@latest deploy \
+            --only firestore:rules \
+            --project "${{ secrets.FIREBASE_PROJECT_ID }}" \
+            --non-interactive

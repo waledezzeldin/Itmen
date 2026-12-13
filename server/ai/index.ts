@@ -16,17 +16,30 @@ const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
  *   AI_MODEL      exact model ID (default: DEFAULT_GEMINI_MODEL)
  *   AI_PAID_TIER  "true" once the key is on a paid/billed tier
  */
+function cleanEnv(value: string | undefined): string {
+  if (!value) return '';
+  let out = value.trim();
+  while (
+    out.length >= 2 &&
+    ((out.startsWith('"') && out.endsWith('"')) || (out.startsWith("'") && out.endsWith("'")))
+  ) {
+    out = out.slice(1, -1).trim();
+  }
+  return out;
+}
+
 export function createAIProvider(env: NodeJS.ProcessEnv = process.env): AIProvider {
-  const providerName = (env.AI_PROVIDER || 'gemini').toLowerCase();
-  const isProduction = env.NODE_ENV === 'production';
-  const paidTierConfirmed = env.AI_PAID_TIER === 'true';
+  const providerName = (cleanEnv(env.AI_PROVIDER) || 'gemini').toLowerCase();
+  const isProduction = cleanEnv(env.NODE_ENV).toLowerCase() === 'production';
+  const paidTierConfirmed = cleanEnv(env.AI_PAID_TIER).toLowerCase() === 'true';
+  const modelId = cleanEnv(env.AI_MODEL) || DEFAULT_GEMINI_MODEL;
 
   let provider: AIProvider;
   switch (providerName) {
     case 'gemini':
       provider = createGeminiProvider({
-        apiKey: env.GEMINI_API_KEY,
-        modelId: env.AI_MODEL || DEFAULT_GEMINI_MODEL,
+        apiKey: cleanEnv(env.GEMINI_API_KEY) || undefined,
+        modelId,
         paidTierConfirmed,
         enforcePaidTier: isProduction,
       });

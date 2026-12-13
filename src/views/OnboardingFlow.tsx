@@ -216,9 +216,16 @@ export function WelcomeScreen({
   return (
     <div className="min-h-screen flex flex-col justify-between bg-[var(--bg)] text-[var(--ink)] p-5 sm:p-6">
       <div className="max-w-3xl w-full mx-auto flex items-center justify-between">
-        <span className="text-xl font-bold tracking-tight text-[var(--primary)]">
-          {t(locale, 'appName')}
-        </span>
+        <div className="flex items-center gap-2.5">
+          <img
+            src="/app-icon-mark.png"
+            alt={t(locale, 'appName')}
+            className="w-9 h-9 rounded-full bg-white p-0.5 ring-1 ring-[var(--line)] object-contain shrink-0"
+          />
+          <span className="text-xl font-bold tracking-tight text-[var(--primary)]">
+            {t(locale, 'appName')}
+          </span>
+        </div>
         <button
           type="button"
           onClick={onToggleLocale}
@@ -242,24 +249,11 @@ export function WelcomeScreen({
               {t(locale, 'appName')} —{' '}
               {locale === 'ar' ? 'دايرة رعاية يومية' : 'Your daily care circle'}
             </h1>
-            <svg
-              width="64"
-              height="64"
-              viewBox="0 0 64 64"
-              fill="none"
-              aria-hidden="true"
-              className="shrink-0 hidden sm:block"
-            >
-              <circle cx="32" cy="32" r="28" fill="var(--primary-soft)" />
-              <circle cx="32" cy="32" r="20" fill="var(--sage-soft)" />
-              <circle cx="32" cy="30" r="10" fill="var(--warm)" fillOpacity="0.85" />
-              <path
-                d="M14 40C21 36 27 36 32 39C37 42 43 42 50 38"
-                stroke="var(--primary)"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-            </svg>
+            <img
+              src="/app-icon-mark.png"
+              alt={t(locale, 'appName')}
+              className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-white p-1 shadow-sm ring-1 ring-[var(--line)] object-contain shrink-0"
+            />
           </div>
           <p className="text-[18px] text-[var(--ink-2)] leading-relaxed">{t(locale, 'S01_tagline')}</p>
         </div>

@@ -561,7 +561,14 @@ function MainApp() {
       <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)] flex flex-col">
         <header className="bg-[var(--surface)] border-b border-[var(--line)]">
           <div className="max-w-3xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
-            <span className="text-lg font-bold text-[var(--primary)]">{t(activeLocale, 'appName')}</span>
+            <div className="flex items-center gap-2">
+              <img
+                src="/app-icon-mark.png"
+                alt={t(activeLocale, 'appName')}
+                className="w-8 h-8 rounded-full bg-white p-0.5 ring-1 ring-[var(--line)] object-contain shrink-0"
+              />
+              <span className="text-lg font-bold text-[var(--primary)]">{t(activeLocale, 'appName')}</span>
+            </div>
             <button
               type="button"
               onClick={() => signOut(auth)}
@@ -819,8 +826,13 @@ function MainApp() {
       {/* Clean 3-Zone Top Bar (Role-Dedicated Interface) */}
       <header className="sticky top-0 z-30 pt-safe bg-[var(--surface)]/92 backdrop-blur-md border-b border-[var(--line)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
-          {/* Zone 1: Brand Wordmark + Active Role Badge */}
+          {/* Zone 1: Brand Icon + Wordmark + Active Role Badge */}
           <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/app-icon-mark.png"
+              alt={t(activeLocale, 'appName')}
+              className="w-8 h-8 rounded-full bg-white p-0.5 ring-1 ring-[var(--line)] object-contain shrink-0"
+            />
             <span className="text-xl font-bold tracking-tight text-[var(--primary)] whitespace-nowrap">
               {t(activeLocale, 'appName')}
             </span>
