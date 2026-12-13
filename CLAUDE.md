@@ -24,6 +24,8 @@ AI layer: routes in `server.ts` call only the provider-neutral `AIProvider` from
 
 Arabic address form: clients choose `addressForm` (male / female / unspecified) after sign-up or in Settings. Any new Arabic text that speaks to the user must have a feminine variant: add it to `AR_FEMININE` in `src/shared/i18n.ts` (for `t()` keys), use `byForm(masc, fem)` for inline strings, or `promptArF`/`labelArF` in `questionBank.ts`. The default (masculine) text is also used for "unspecified". The AI routes get `addressForm` for grammar only; it must never affect risk.
 
+Check-in questions: `src/shared/questionBank.ts` holds the item bank, `MODULE_CATALOGUE` (doctor picker) and `selectQuestions` (mood, sleep, one doctor-module item round-robin, one rotating lifestyle item or the safety step when `safetyTrigger` fires, medication adherence, open text). Scores store raw item values in `scores.indicators` (never scaled pseudo-totals); `concern` thresholds per item are placeholders for the consultant. Safety is two steps (`safety_passive` → amber, `safety_active` → immediate red). Full PHQ-9/GAD-7 every 14 days live in `src/shared/questionnaires.ts` and `subjects/{uid}/questionnaires` (Arabic text is a draft until a validated version is chosen). Never reuse an item id for reworded text. Proposal: `docs/05-checkin-questions-proposal.html`.
+
 Commands: `bun install`, `bun run dev`, `bun run lint` (tsc), `bun run lint:rules`. `firestore.rules` and `DRAFT_firestore.rules` are kept identical.
 
 ## Business model

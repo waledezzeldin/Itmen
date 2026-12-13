@@ -38,10 +38,41 @@ describe('riskEngine.scoreAssessment', () => {
     assert.equal(scores.sleepHours, 7);
     assert.equal(scores.energy, 3);
     assert.equal(scores.medicationTaken, false);
-    assert.equal(scores.phq2, 4);
-    assert.equal(scores.gad2, 2);
-    assert.equal(scores.asrm, 6);
+    // Raw daily indicators — no scaled pseudo-totals (open issue 7).
+    assert.deepEqual(scores.indicators, { energy_daily: 3, phq_interest: 2, gad_nervous: 1, asrm_elevated: 2 });
+    assert.equal(scores.phq2, undefined);
+    assert.equal(scores.gad2, undefined);
+    assert.equal(scores.asrm, undefined);
+    // Legacy single C-SSRS item still maps to the red flag.
     assert.equal(scores.cssrsFlag, true);
+    assert.equal(scores.safetyStep, 2);
+  });
+
+  it('scores the two-step safety screen: passive → amber, active → red', () => {
+    const passive = scoreAssessment([{ questionId: 'safety_passive', module: 'risk', value: 1 }]);
+    assert.equal(passive.safetyStep, 1);
+    assert.equal(passive.cssrsFlag, undefined);
+    assert.equal(assessRiskRules({ scores: passive }).level, 2);
+
+    const active = scoreAssessment([
+      { questionId: 'safety_passive', module: 'risk', value: 1 },
+      { questionId: 'safety_active', module: 'risk', value: 1 },
+    ]);
+    assert.equal(active.cssrsFlag, true);
+    assert.equal(assessRiskRules({ scores: active }).level, 3);
+
+    const no = scoreAssessment([{ questionId: 'safety_passive', module: 'risk', value: 0 }]);
+    assert.equal(assessRiskRules({ scores: no }).level, 0);
+  });
+
+  it('applies per-item concern thresholds to raw indicators', () => {
+    const high = scoreAssessment([{ questionId: 'phq_interest', module: 'depression', value: 2 }]);
+    assert.equal(assessRiskRules({ scores: high }).level, 2);
+    const low = scoreAssessment([{ questionId: 'phq_interest', module: 'depression', value: 1 }]);
+    assert.equal(assessRiskRules({ scores: low }).level, 0);
+    // Lifestyle items carry no risk threshold.
+    const eating = scoreAssessment([{ questionId: 'life_eating', module: 'lifestyle', value: -2 }]);
+    assert.equal(assessRiskRules({ scores: eating }).level, 0);
   });
 });
 

@@ -26,6 +26,7 @@ import {
   CountryCode,
   CurrencyCode,
   DailyCheckin,
+  QuestionnaireResult,
   DailyMedicationLog,
   DoctorProfile,
   DoseUnit,
@@ -53,6 +54,7 @@ import {
   UserProfile,
 } from '../shared/types';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { notifyAlert, notifyEvent } from './notifications';
 
 function makeSafeId(prefix = 'id'): string {
   const rand = Math.random().toString(36).slice(2, 10);
@@ -320,6 +322,37 @@ export async function saveDailyCheckin(
   }
 }
 
+// ─── Periodic questionnaires (PHQ-9 / GAD-7) ────────────────────────────────
+export async function listQuestionnaires(subjectUid: string, maxCount = 30): Promise<QuestionnaireResult[]> {
+  const path = `subjects/${subjectUid}/questionnaires`;
+  try {
+    const q = query(collection(db, 'subjects', subjectUid, 'questionnaires'), orderBy('date', 'desc'), limit(maxCount));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as QuestionnaireResult) }));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function saveQuestionnaireResult(
+  subjectUid: string,
+  result: Omit<QuestionnaireResult, 'id' | 'createdAt'>
+): Promise<void> {
+  const id = `${result.instrument}_${result.date}`;
+  const path = `subjects/${subjectUid}/questionnaires/${id}`;
+  try {
+    await setDoc(doc(db, 'subjects', subjectUid, 'questionnaires', id), {
+      instrument: result.instrument,
+      date: result.date,
+      items: result.items.slice(0, 9),
+      total: result.total,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
 export async function listChatMessages(subjectUid: string, maxCount = 50): Promise<ChatMessage[]> {
   const path = `subjects/${subjectUid}/messages`;
   try {
@@ -365,13 +398,13 @@ export async function createAlertAndNotifyRelatives(params: {
   const alertId = makeSafeId('alrt');
   const path = `subjects/${params.subjectUid}/alerts/${alertId}`;
   try {
-    const deliveries = params.relativesToNotify.map((r) => `relative:${r.memberName}`);
+    // Delivery status is recorded by the server after it actually delivers (server/notify).
     await setDoc(doc(db, 'subjects', params.subjectUid, 'alerts', alertId), {
       level: params.level,
       reasons: params.reasons.slice(0, 10),
       source: params.source,
       safetyScreenShown: params.safetyScreenShown,
-      deliveries: deliveries.slice(0, 10),
+      deliveries: [],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -604,6 +637,8 @@ export async function acceptInviteCode(params: {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      // Tell the patient someone accepted and is waiting for confirmation.
+      notifyEvent({ type: 'circle_joined', linkId });
     } else {
       // Patient accepting doctor's invite creates active doctor link directly
       const linkId = `${params.acceptorUid}_${invite.creatorUid}_doctor`;
@@ -622,6 +657,7 @@ export async function acceptInviteCode(params: {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      notifyEvent({ type: 'circle_joined', linkId });
     }
 
     return { ...invite, status: 'accepted', acceptedByUid: params.acceptorUid, acceptedByName: params.acceptorName };
@@ -756,10 +792,12 @@ export async function submitRelativeReport(
         reasons: report.riskReasons.slice(0, 10),
         source: 'relative_concern',
         safetyScreenShown: false,
-        deliveries: ['doctor'],
+        deliveries: [],
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      // Server delivers it to the patient's doctor (push / SMS for red) and records the status.
+      void notifyAlert(subjectUid, alertId, 0);
     }
     return id;
   } catch (err) {
@@ -1175,15 +1213,28 @@ export async function seedCompetitionDemoPersonas(
       const chkRef = doc(db, 'subjects', p.uid, 'checkins', dateStr);
       const chkExists = await getDoc(chkRef).catch(() => null);
       if (!chkExists?.exists()) {
+        // Synthetic raw daily indicators (no scaled pseudo-totals).
+        const demoIndicators: Record<string, number> = { energy_daily: c.energy };
+        if (p.protocolIds.includes('depression')) demoIndicators.phq_interest = Math.min(3, Math.round(c.phq2 / 2));
+        if (p.protocolIds.includes('bipolar')) demoIndicators.asrm_elevated = Math.min(3, Math.round(c.asrm / 3));
+        if (p.protocolIds.includes('anxiety')) demoIndicators.gad_nervous = c.mood <= 6 ? 1 : 0;
+        const demoAnswers = [
+          { questionId: 'mood_daily', module: 'mood', value: Math.round(c.mood / 2) },
+          { questionId: 'sleep_hours', module: 'mood', value: c.sleep },
+          ...Object.entries(demoIndicators).map(([questionId, value]) => ({
+            questionId,
+            module: questionId === 'energy_daily' ? 'mood' : questionId === 'phq_interest' ? 'depression' : questionId === 'asrm_elevated' ? 'bipolar' : 'anxiety',
+            value,
+          })),
+        ];
         await setDoc(chkRef, {
           date: dateStr,
-          answers: [{ questionId: 'mood_daily', module: 'mood', value: Math.round(c.mood / 2) }],
+          answers: demoAnswers,
           scores: {
             mood: c.mood,
             sleepHours: c.sleep,
             energy: c.energy,
-            phq2: c.phq2,
-            asrm: c.asrm,
+            indicators: demoIndicators,
             medicationTaken: true,
           },
           freeText: c.text,

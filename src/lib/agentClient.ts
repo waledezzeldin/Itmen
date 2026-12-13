@@ -1,6 +1,9 @@
 import { deidentifyText } from '../shared/riskEngine';
 import { getAddressForm } from '../shared/i18n';
+import { QUESTION_BANK } from '../shared/questionBank';
+import { bandFor, QUESTIONNAIRES } from '../shared/questionnaires';
 import {
+  QuestionnaireResult,
   AddressForm,
   ClinicalAlert,
   DailyCheckin,
@@ -143,6 +146,7 @@ export async function generatePreVisitSummary(params: {
   protocolIds: ProtocolModuleId[];
   medications?: Medication[];
   medicationLogs?: DailyMedicationLog[];
+  questionnaires?: QuestionnaireResult[];
   knownNames?: string[];
 }): Promise<{
   text: string;
@@ -153,9 +157,19 @@ export async function generatePreVisitSummary(params: {
   modelVersion: string;
   promptVersion: string;
 }> {
+  // Name each raw daily indicator so the model reads "question → answer", not item ids.
+  const namedIndicators = (c: DailyCheckin) =>
+    Object.entries(c.scores.indicators ?? {}).map(([id, v]) => {
+      const q = QUESTION_BANK[id];
+      return {
+        question: q?.promptEn ?? id,
+        answer: q?.options?.find((o) => o.value === v)?.labelEn ?? v,
+      };
+    });
   const deidentifiedCheckins = params.checkins.map((c) => ({
     date: c.date,
-    scores: c.scores,
+    scores: { ...c.scores, indicators: undefined },
+    dailyIndicators: namedIndicators(c),
     riskLevel: c.riskLevel,
     riskReasons: c.riskReasons,
     freeText: c.freeText ? deidentifyText(c.freeText, params.knownNames || []) : undefined,
@@ -214,6 +228,13 @@ export async function generatePreVisitSummary(params: {
       protocolIds: params.protocolIds,
       medications: deidentifiedMeds,
       medicationLogs: deidentifiedMedLogs,
+      questionnaires: (params.questionnaires || []).slice(0, 6).map((q) => ({
+        instrument: QUESTIONNAIRES[q.instrument].name,
+        date: q.date,
+        total: q.total,
+        band: bandFor(q.instrument, q.total).labelEn,
+        ...(q.instrument === 'phq9' ? { item9: q.items[8] } : {}),
+      })),
     }),
   });
   if (!res.ok) {

@@ -2,7 +2,25 @@ export type CountryCode = 'EG' | 'AE' | 'SA';
 export type Locale = 'ar' | 'en';
 export type Dialect = 'egyptian' | 'gulf' | 'msa' | 'english';
 export type RiskLevel = 0 | 1 | 2 | 3;
-export type ProtocolModuleId = 'mood' | 'depression' | 'anxiety' | 'bipolar' | 'risk';
+/**
+ * Check-in modules. 'mood' is the always-on core; 'risk' turns on the scheduled safety screen;
+ * 'lifestyle' tags the rotating eating/activity/social/sleep-quality items; 'side_effects' is
+ * switched on automatically when the doctor has recorded a medication plan.
+ */
+export type ProtocolModuleId =
+  | 'mood'
+  | 'depression'
+  | 'anxiety'
+  | 'panic'
+  | 'bipolar'
+  | 'psychosis'
+  | 'ocd'
+  | 'ptsd'
+  | 'substance'
+  | 'eating'
+  | 'side_effects'
+  | 'lifestyle'
+  | 'risk';
 export type LoginRole = 'client' | 'doctor' | 'admin';
 
 /**
@@ -156,10 +174,33 @@ export interface DeterministicScores {
   medicationTaken?: boolean;
   missedMedicationIds?: string[];
   missedMedicationNames?: string[];
+  /**
+   * Raw daily item values keyed by question id (e.g. dep_interest: 0..3). These are
+   * "daily indicators", NOT validated scale totals; thresholds are set by the clinical consultant.
+   */
+  indicators?: Record<string, number>;
+  /** Highest safety step answered "yes" today: 1 = passive wish, 2 = active thoughts. */
+  safetyStep?: number;
+  /** @deprecated legacy scaled single items (interest x2). Read only, for old check-ins. */
   phq2?: number;
+  /** @deprecated legacy scaled single item (nervous x2). */
   gad2?: number;
+  /** @deprecated legacy scaled single item (elevated x3). */
   asrm?: number;
+  /** True when active suicidal thoughts were reported (safety step 2, or legacy C-SSRS yes). */
   cssrsFlag?: boolean;
+}
+
+export type QuestionnaireId = 'phq9' | 'gad7';
+
+/** A full validated questionnaire taken periodically (outside the daily check-in). */
+export interface QuestionnaireResult {
+  id?: string;
+  instrument: QuestionnaireId;
+  date: string; // YYYY-MM-DD
+  items: number[];
+  total: number;
+  createdAt?: unknown;
 }
 
 export interface DailyCheckin {
@@ -212,6 +253,65 @@ export interface RelativeAlertNotice {
   calledAndOk?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export type NotificationKind =
+  | 'safety_alert_relative'
+  | 'clinical_alert_doctor'
+  | 'relative_concern_doctor'
+  | 'appointment_scheduled'
+  | 'medication_plan_updated'
+  | 'report_request_relative'
+  | 'checkin_reminder'
+  | 'doctor_application'
+  | 'doctor_verification_result'
+  | 'circle_joined';
+
+export interface NotificationDelivery {
+  channel: 'push' | 'sms' | 'whatsapp';
+  status: 'sent' | 'failed' | 'skipped';
+  attempt: number;
+  at: string; // ISO time
+  detail?: string;
+}
+
+/**
+ * In-app inbox item for any role (notifications/{id}). Written by the server only;
+ * the recipient may only mark it read or acknowledged. Relative notifications never carry
+ * clinical data (no level, scores or reasons) — only who needs a call and the emergency number.
+ */
+export interface AppNotification {
+  id?: string;
+  recipientUid: string;
+  kind: NotificationKind;
+  titleAr: string;
+  titleEn: string;
+  bodyAr: string;
+  bodyEn: string;
+  /** In-app route hint, e.g. "patient:<uid>" for doctors or "supporting" for relatives. */
+  target?: string;
+  subjectUid?: string;
+  alertId?: string;
+  /** Doctor/clinical notifications only. */
+  level?: 1 | 2 | 3;
+  requiresAck: boolean;
+  ackAt?: unknown;
+  readAt?: unknown;
+  attempts: number;
+  nextAttemptAt?: string | null;
+  deliveries: NotificationDelivery[];
+  createdAt?: unknown;
+}
+
+/** What the server actually delivered for one alert (shown honestly on the safety screen). */
+export interface AlertDispatchResult {
+  ok: boolean;
+  /** People who got at least one push, SMS or WhatsApp. */
+  deliveredCount: number;
+  /** People who only got an in-app notice (they see it when they open the app). */
+  inAppOnlyCount: number;
+  recipientCount: number;
+  reason?: string;
 }
 
 export interface Appointment {

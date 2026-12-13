@@ -1,4 +1,5 @@
 import { CheckinAnswer, DailyCheckin, DeterministicScores, RiskLevel } from './types';
+import { QUESTION_BANK } from './questionBank';
 
 // Deterministic explicit self-harm keywords (Arabic + English)
 const RED_KEYWORDS = [
@@ -39,36 +40,45 @@ const ORANGE_KEYWORDS = [
  */
 export function scoreAssessment(answers: CheckinAnswer[]): DeterministicScores {
   const scores: DeterministicScores = {};
+  const indicators: Record<string, number> = {};
 
   for (const ans of answers) {
-    if (ans.questionId === 'mood_daily' && typeof ans.value === 'number') {
-      // Map 1..5 scale to 2..10
-      scores.mood = ans.value * 2;
-    }
-    if (ans.questionId === 'sleep_hours' && typeof ans.value === 'number') {
-      scores.sleepHours = ans.value;
-    }
-    if (ans.questionId === 'energy_daily' && typeof ans.value === 'number') {
-      scores.energy = ans.value;
-    }
-    if (ans.questionId === 'med_adherence' && typeof ans.value === 'number') {
-      if (ans.value === 1) scores.medicationTaken = true;
-      if (ans.value === 0) scores.medicationTaken = false;
-    }
-    if (ans.questionId === 'phq_interest' && typeof ans.value === 'number') {
-      scores.phq2 = ans.value * 2;
-    }
-    if (ans.questionId === 'gad_nervous' && typeof ans.value === 'number') {
-      scores.gad2 = ans.value * 2;
-    }
-    if (ans.questionId === 'asrm_elevated' && typeof ans.value === 'number') {
-      scores.asrm = ans.value * 3;
-    }
-    if (ans.questionId === 'cssrs_intent' && typeof ans.value === 'number') {
-      scores.cssrsFlag = ans.value === 1;
+    if (typeof ans.value !== 'number') continue;
+    const v = ans.value;
+    switch (ans.questionId) {
+      case 'mood_daily':
+        scores.mood = v * 2; // 1..5 shown, stored 2..10
+        break;
+      case 'sleep_hours':
+        scores.sleepHours = v;
+        break;
+      case 'energy_daily':
+        scores.energy = v;
+        indicators.energy_daily = v;
+        break;
+      case 'med_adherence':
+        if (v === 1) scores.medicationTaken = true;
+        if (v === 0) scores.medicationTaken = false;
+        break;
+      case 'safety_passive':
+        if (v === 1) scores.safetyStep = Math.max(scores.safetyStep ?? 0, 1);
+        break;
+      case 'safety_active':
+      case 'cssrs_intent':
+        if (v === 1) {
+          scores.safetyStep = 2;
+          scores.cssrsFlag = true;
+        }
+        break;
+      case 'open_thought':
+        break;
+      default:
+        // Raw daily indicator value — never scaled into a fake questionnaire total.
+        if (QUESTION_BANK[ans.questionId]) indicators[ans.questionId] = v;
     }
   }
 
+  if (Object.keys(indicators).length > 0) scores.indicators = indicators;
   return scores;
 }
 
@@ -89,7 +99,7 @@ export function assessRiskRules(params: {
   // Level 3 (Red): C-SSRS positive OR explicit self-harm phrasing
   if (scores.cssrsFlag) {
     level = 3;
-    reasons.push('C-SSRS intent screener positive');
+    reasons.push('Safety screen: active thoughts of ending life');
   }
 
   for (const kw of RED_KEYWORDS) {
@@ -112,19 +122,35 @@ export function assessRiskRules(params: {
     reasons.push('Sleep <= 4h for 2 consecutive nights');
   }
 
-  if (typeof scores.asrm === 'number' && scores.asrm >= 6) {
+  // Safety step 1 (passive wish) → amber; step 2 is handled above as red.
+  if ((scores.safetyStep ?? 0) === 1) {
     if (level < 2) level = 2;
-    reasons.push('Elevated ASRM mania indicator');
+    reasons.push('Safety screen: passive wish to not be alive');
   }
 
-  if (typeof scores.phq2 === 'number' && scores.phq2 >= 4) {
-    if (level < 2) level = 2;
-    reasons.push('Elevated depression frequency score');
+  // Item concern thresholds (placeholders pending consultant approval).
+  for (const [id, value] of Object.entries(scores.indicators ?? {})) {
+    const c = QUESTION_BANK[id]?.concern;
+    if (c && value >= c.at) {
+      if (level < c.level) level = c.level;
+      reasons.push(c.reason);
+    }
   }
 
-  if (typeof scores.gad2 === 'number' && scores.gad2 >= 4) {
-    if (level < 2) level = 2;
-    reasons.push('Elevated anxiety frequency score');
+  // Legacy check-ins scored before raw indicators existed.
+  if (!scores.indicators) {
+    if (typeof scores.asrm === 'number' && scores.asrm >= 6) {
+      if (level < 2) level = 2;
+      reasons.push('Elevated ASRM mania indicator');
+    }
+    if (typeof scores.phq2 === 'number' && scores.phq2 >= 4) {
+      if (level < 2) level = 2;
+      reasons.push('Elevated depression frequency score');
+    }
+    if (typeof scores.gad2 === 'number' && scores.gad2 >= 4) {
+      if (level < 2) level = 2;
+      reasons.push('Elevated anxiety frequency score');
+    }
   }
 
   for (const kw of ORANGE_KEYWORDS) {

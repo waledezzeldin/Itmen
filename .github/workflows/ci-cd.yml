@@ -1,20 +1,30 @@
 name: CI/CD — Test, Staging & Production
 
+# Flow:
+#   any branch / any PR      → tests only
+#   push to `staging`        → tests, then deploy to https://staging.etamman.com
+#   merge `staging` → `main` → tests, then deploy to https://etamman.com
+# Deploy jobs skip (with a notice) until Google Cloud secrets are added to the
+# matching GitHub environment, so the pipeline stays green before that setup.
+
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened]
   push:
-    branches: [main]
+    branches: ['**']
+  pull_request:
+    branches: [staging, main]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 permissions:
   contents: read
-  id-token: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # ──────────────────────────────────────────────────────────────────────────
-  # Mandatory Quality Gate — runs BEFORE every Staging and Production deploy
+  # Quality gate — runs on every push and pull request
   # ──────────────────────────────────────────────────────────────────────────
   test:
     name: Type-check, Rules Lint, Unit Tests & Build
@@ -28,7 +38,7 @@ jobs:
         with:
           node-version: 22
 
-      - name: Setup Bun (for fast locked install via bun.lock)
+      - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
       - name: Install dependencies
@@ -50,38 +60,65 @@ jobs:
         run: npm run build
 
   # ──────────────────────────────────────────────────────────────────────────
-  # Pull Request → deploy to https://staging.etamman.com
+  # Only `staging` may be merged into `main`
+  # ──────────────────────────────────────────────────────────────────────────
+  main-source-check:
+    name: Main accepts merges from staging only
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check source branch
+        run: |
+          if [ "${{ github.head_ref }}" != "staging" ]; then
+            echo "::error::Pull requests into main must come from the staging branch (got '${{ github.head_ref }}')."
+            exit 1
+          fi
+
+  # ──────────────────────────────────────────────────────────────────────────
+  # Push to staging → https://staging.etamman.com
   # ──────────────────────────────────────────────────────────────────────────
   deploy-staging:
     name: Deploy to staging.etamman.com
     needs: test
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: staging
       url: https://staging.etamman.com
     concurrency:
       group: deploy-staging
       cancel-in-progress: true
+    env:
+      HAS_GCP: ${{ secrets.GCP_SA_KEY != '' && secrets.GCP_PROJECT_ID != '' }}
+      HAS_FIREBASE: ${{ secrets.FIREBASE_PROJECT_ID != '' && secrets.GCP_SA_KEY != '' }}
     steps:
+      - name: Google Cloud not connected yet — skipping deploy
+        if: env.HAS_GCP != 'true'
+        run: echo "::notice::Tests passed. Staging deploy skipped because GCP_SA_KEY / GCP_PROJECT_ID are not set in the 'staging' environment. See docs/CI-CD-SETUP.md."
+
       - name: Checkout repository
+        if: env.HAS_GCP == 'true'
         uses: actions/checkout@v4
 
       - name: Authenticate to Google Cloud
+        if: env.HAS_GCP == 'true'
         uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY }}
 
       - name: Setup gcloud CLI
+        if: env.HAS_GCP == 'true'
         uses: google-github-actions/setup-gcloud@v2
 
       - name: Deploy Cloud Run (staging)
+        if: env.HAS_GCP == 'true'
         uses: google-github-actions/deploy-cloudrun@v2
         with:
           service: ${{ vars.CLOUD_RUN_SERVICE || 'itmen-staging' }}
-          region: ${{ vars.GCP_REGION || 'europe-west2' }}
+          region: ${{ vars.GCP_REGION || 'europe-west1' }}
           project_id: ${{ secrets.GCP_PROJECT_ID }}
           source: .
           flags: --allow-unauthenticated
@@ -94,8 +131,8 @@ jobs:
           secrets: |
             GEMINI_API_KEY=GEMINI_API_KEY:latest
 
-      - name: Deploy Firestore rules (staging, optional)
-        if: ${{ secrets.FIREBASE_PROJECT_ID != '' }}
+      - name: Deploy Firestore rules (staging)
+        if: env.HAS_GCP == 'true' && env.HAS_FIREBASE == 'true'
         run: |
           npx --yes firebase-tools@latest deploy \
             --only firestore:rules \
@@ -103,36 +140,50 @@ jobs:
             --non-interactive
 
   # ──────────────────────────────────────────────────────────────────────────
-  # Merge to main → deploy automatically to https://etamman.com
+  # Merge to main → https://etamman.com
   # ──────────────────────────────────────────────────────────────────────────
   deploy-production:
     name: Deploy to etamman.com
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: production
       url: https://etamman.com
     concurrency:
       group: deploy-production
       cancel-in-progress: false
+    env:
+      HAS_GCP: ${{ secrets.GCP_SA_KEY != '' && secrets.GCP_PROJECT_ID != '' }}
+      HAS_FIREBASE: ${{ secrets.FIREBASE_PROJECT_ID != '' && secrets.GCP_SA_KEY != '' }}
     steps:
+      - name: Google Cloud not connected yet — skipping deploy
+        if: env.HAS_GCP != 'true'
+        run: echo "::notice::Tests passed. Production deploy skipped because GCP_SA_KEY / GCP_PROJECT_ID are not set in the 'production' environment. See docs/CI-CD-SETUP.md."
+
       - name: Checkout repository
+        if: env.HAS_GCP == 'true'
         uses: actions/checkout@v4
 
       - name: Authenticate to Google Cloud
+        if: env.HAS_GCP == 'true'
         uses: google-github-actions/auth@v2
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY }}
 
       - name: Setup gcloud CLI
+        if: env.HAS_GCP == 'true'
         uses: google-github-actions/setup-gcloud@v2
 
       - name: Deploy Cloud Run (production)
+        if: env.HAS_GCP == 'true'
         uses: google-github-actions/deploy-cloudrun@v2
         with:
           service: ${{ vars.CLOUD_RUN_SERVICE || 'itmen-prod' }}
-          region: ${{ vars.GCP_REGION || 'europe-west2' }}
+          region: ${{ vars.GCP_REGION || 'europe-west1' }}
           project_id: ${{ secrets.GCP_PROJECT_ID }}
           source: .
           flags: --allow-unauthenticated
@@ -145,8 +196,8 @@ jobs:
           secrets: |
             GEMINI_API_KEY=GEMINI_API_KEY:latest
 
-      - name: Deploy Firestore rules (production, optional)
-        if: ${{ secrets.FIREBASE_PROJECT_ID != '' }}
+      - name: Deploy Firestore rules (production)
+        if: env.HAS_GCP == 'true' && env.HAS_FIREBASE == 'true'
         run: |
           npx --yes firebase-tools@latest deploy \
             --only firestore:rules \
