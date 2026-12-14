@@ -146,8 +146,6 @@ export const STRINGS = {
     A2_configTab: 'إعدادات البلاد',
     A2_auditTab: 'سجل الوصول',
     S31_subscription: 'الاشتراك والباقات',
-    D1_freeTierUnlocked: 'استخدام مجاني للطبيب (أكثر من ١٠ مرضى)',
-    D1_freeTierProgress: 'مرضى مرتبطون نحو الباقة المجانية',
   },
   en: {
     appName: 'Itmen',
@@ -277,8 +275,6 @@ export const STRINGS = {
     A2_configTab: 'Country Config',
     A2_auditTab: 'Audit Log',
     S31_subscription: 'Subscription & Billing',
-    D1_freeTierUnlocked: 'Free Doctor Access (>10 Patients)',
-    D1_freeTierProgress: 'linked patients toward Free Tier',
   },
 } as const;
 

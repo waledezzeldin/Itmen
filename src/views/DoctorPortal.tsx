@@ -950,8 +950,6 @@ export function DoctorPortal({
   const redCount = rows.filter((r) => r.subject.currentRiskLevel === 3).length;
   const orangeCount = rows.filter((r) => r.subject.currentRiskLevel === 2).length;
   const yellowCount = rows.filter((r) => r.subject.currentRiskLevel === 1).length;
-  const activeLinkedCount = rows.filter((r) => r.link.status === 'active').length;
-  const freeTierUnlocked = activeLinkedCount > 10;
 
   const pendingDoctorLinks = scopedDoctorLinks.filter((l) => l.status === 'pending');
 
@@ -1099,28 +1097,6 @@ export function DoctorPortal({
           </Button>
         </div>
       </div>
-
-      {/* Doctor Free-Tier Eligibility (>10 Linked Patients Rule) */}
-      <Card
-        className={`py-3 px-4 flex flex-wrap items-center justify-between gap-3 ${
-          freeTierUnlocked
-            ? 'border-[var(--safe)]/40 bg-[var(--safe-soft)]/35'
-            : 'border-[var(--line)] bg-[var(--surface)]'
-        }`}
-      >
-        <div className="text-sm font-medium flex items-center gap-2">
-          <span className={freeTierUnlocked ? 'text-[var(--safe)] font-semibold' : 'text-[var(--ink)]'}>
-            {freeTierUnlocked
-              ? t(locale, 'D1_freeTierUnlocked')
-              : `${activeLinkedCount} / 11 ${t(locale, 'D1_freeTierProgress')}`}
-          </span>
-        </div>
-        <div className="text-xs text-[var(--mute)]">
-          {locale === 'ar'
-            ? 'الاشتراك يُدفع من المريض فقط · التطبيق مجاني تمامًا للأطباء بأكثر من ١٠ مرضى'
-            : 'Patient-paid plans only · Platform is 100% free for doctors with >10 linked patients'}
-        </div>
-      </Card>
 
       {redeemSuccessMsg && (
         <Card className="border-[var(--safe)]/40 bg-[var(--safe-soft)]/30 flex items-center justify-between gap-3">

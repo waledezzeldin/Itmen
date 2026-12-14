@@ -1303,7 +1303,7 @@ export async function seedCompetitionDemoPersonas(
   }
 }
 
-// ─── Payment & Subscription Management (Patient-Pays, Doctor >10 Free) ──────
+// ─── Payment & Subscription Management ──────────────────────────────────────
 function addMonthsIso(baseIso: string, months: number): string {
   const d = new Date(baseIso);
   const valid = Number.isNaN(d.getTime()) ? new Date() : d;
@@ -1456,8 +1456,8 @@ export async function seedStarterSubscriptionPlans(adminUid: string): Promise<vo
       id: 'plan_6months_all',
       nameAr: 'باقة ٦ شهور (دولية)',
       nameEn: '6-Month Care Plan',
-      descriptionAr: 'اشتراك نصف سنوي للمريض — الأطباء مجانًا لأكثر من ١٠ مرضى',
-      descriptionEn: 'Semi-annual patient subscription — free doctor access above 10 patients',
+      descriptionAr: 'اشتراك نصف سنوي للمريض للمتابعة المستمرة',
+      descriptionEn: 'Semi-annual patient subscription for continuous follow-up',
       durationMonths: 6,
       amount: 65,
       currency: 'USD' as CurrencyCode,

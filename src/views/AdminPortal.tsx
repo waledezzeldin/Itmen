@@ -21,6 +21,7 @@ import {
   Smartphone,
   KeyRound,
   Ban,
+  Search,
 } from 'lucide-react';
 import { BUNDLED_SAFETY_CONFIG, DEFAULT_TRIAL_DAYS } from '../shared/safetyConfig';
 import { t } from '../shared/i18n';
@@ -47,6 +48,7 @@ import {
   createAdminMemberDirectly,
   createClinic,
   deleteSubscriptionPlan,
+  getUserProfile,
   listAdminInvitesForAdmin,
   listAllAdminMembersForAdmin,
   listAllDoctorLinksForAdmin,
@@ -70,7 +72,112 @@ import { notifyEvent } from '../lib/notifications';
 import { Button, Card } from '../components/ui';
 
 type AdminTab = 'business' | 'payments' | 'verify' | 'admins' | 'config' | 'audit';
+type DirectoryRole = 'admin' | 'doctor' | 'patient' | 'relative';
+interface DirectoryEntry {
+  name: string;
+  role?: DirectoryRole;
+}
+
 const SUPER_ADMIN_EMAIL = 'waled.ezzeldin@gmail.com';
+
+const AUDIT_ACTION_LABELS: Record<string, { ar: string; en: string }> = {
+  doctor_open_record: { ar: 'فتح ملف مريض', en: 'Opened patient record' },
+  doctor_ack_alert: { ar: 'تأكيد استلام تنبيه', en: 'Acknowledged alert' },
+  safety_screen_opened: { ar: 'فتح شاشة الأمان والطوارئ', en: 'Opened safety screen' },
+  payment_paid: { ar: 'تأكيد سداد اشتراك', en: 'Confirmed payment' },
+  payment_requested: { ar: 'طلب اشتراك / دفع جديد', en: 'Requested payment' },
+  payment_rejected: { ar: 'رفض طلب دفع', en: 'Rejected payment' },
+  medication_created: { ar: 'إضافة دواء', en: 'Added medication' },
+  medication_updated: { ar: 'تعديل دواء', en: 'Updated medication' },
+  medication_taper_started: { ar: 'بدء تقليل تدريجي لدواء', en: 'Started medication taper' },
+  medication_stopped: { ar: 'إيقاف دواء', en: 'Stopped medication' },
+  medication_taper_cancelled: { ar: 'إلغاء التقليل التدريجي', en: 'Cancelled medication taper' },
+  consent_updated: { ar: 'تحديث الموافقة والخصوصية', en: 'Updated consent' },
+  link_revoked: { ar: 'إلغاء ربط متابعة', en: 'Revoked care link' },
+  doctor_verified: { ar: 'مراجعة اعتماد طبيب', en: 'Reviewed doctor verification' },
+  config_updated: { ar: 'تحديث إعدادات دولة', en: 'Updated country settings' },
+  subscription_plan_saved: { ar: 'حفظ باقة اشتراك', en: 'Saved subscription plan' },
+  subscription_plan_deleted: { ar: 'حذف باقة اشتراك', en: 'Deleted subscription plan' },
+  admin_subscription_assigned: { ar: 'تعيين اشتراك يدوياً', en: 'Assigned subscription manually' },
+  admin_access_requested: { ar: 'طلب صلاحية إدارة', en: 'Requested admin access' },
+  admin_invite_claimed: { ar: 'تفعيل دعوة مسؤول', en: 'Claimed admin invite' },
+  admin_invite_created: { ar: 'إنشاء دعوة مسؤول', en: 'Created admin invite' },
+  admin_created_directly: { ar: 'إضافة مسؤول مباشرة', en: 'Added admin directly' },
+  admin_invite_revoked: { ar: 'إلغاء دعوة مسؤول', en: 'Revoked admin invite' },
+  admin_revoked: { ar: 'إيقاف صلاحية مسؤول', en: 'Revoked admin access' },
+};
+
+const ROLE_LABELS: Record<DirectoryRole, { ar: string; en: string }> = {
+  admin: { ar: 'مسؤول', en: 'Admin' },
+  doctor: { ar: 'طبيب', en: 'Doctor' },
+  patient: { ar: 'مريض', en: 'Patient' },
+  relative: { ar: 'قريب', en: 'Relative' },
+};
+
+function formatAuditAction(action: string, locale: Locale): string {
+  const known = AUDIT_ACTION_LABELS[action];
+  if (known) return locale === 'ar' ? known.ar : known.en;
+  return action.replace(/_/g, ' ');
+}
+
+function formatAuditReason(action: string, reason: string | undefined, locale: Locale): string {
+  if (!reason) return '';
+  if (action === 'doctor_ack_alert' && /^Alert\s+\S+\s+acknowledged$/i.test(reason)) {
+    return locale === 'ar' ? 'تم تأكيد استلام التنبيه' : 'Alert acknowledged';
+  }
+  if (action === 'doctor_verified') {
+    if (reason === 'Approved') return locale === 'ar' ? 'موافقة واعتماد' : 'Approved';
+    if (reason === 'Rejected') return locale === 'ar' ? 'رفض' : 'Rejected';
+  }
+  if (action === 'payment_paid' || action === 'subscription_plan_saved') {
+    // Drop leading opaque doc id prefix (e.g. "pay_xxx: 250 EGP (1mo)") for readability
+    const stripped = reason.replace(/^(pay|plan)_[a-zA-Z0-9_]+:\s*/, '');
+    if (stripped !== reason) return stripped;
+  }
+  if (action === 'subscription_plan_deleted' && /^plan_[a-zA-Z0-9_]+$/.test(reason)) {
+    return locale === 'ar' ? 'تم حذف الباقة' : 'Plan removed';
+  }
+  if (action === 'admin_invite_revoked' && /^inv_[a-zA-Z0-9_]+$/.test(reason)) {
+    return locale === 'ar' ? 'تم إلغاء الدعوة' : 'Invite revoked';
+  }
+  if (action === 'admin_invite_claimed' && /^Invite\s+\S+$/i.test(reason)) {
+    return locale === 'ar' ? 'تم تفعيل الدعوة' : 'Invite claimed';
+  }
+  return reason;
+}
+
+function formatAuditTimestamp(value: unknown, locale: Locale): string {
+  if (!value) return '';
+  let date: Date | null = null;
+  if (value instanceof Date) {
+    date = value;
+  } else if (typeof value === 'object' && value !== null && 'toDate' in value && typeof (value as { toDate?: unknown }).toDate === 'function') {
+    date = (value as { toDate: () => Date }).toDate();
+  } else if (typeof value === 'object' && value !== null && 'seconds' in value && typeof (value as { seconds?: unknown }).seconds === 'number') {
+    date = new Date((value as { seconds: number }).seconds * 1000);
+  } else if (typeof value === 'string' || typeof value === 'number') {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) date = parsed;
+  }
+  if (!date || Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat(locale === 'ar' ? 'ar-EG' : 'en-US', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date);
+}
+
+function formatDirectoryName(entry: DirectoryEntry | undefined, uid: string, locale: Locale): string {
+  if (entry?.name) {
+    if (entry.role === 'doctor' && !/^د\.\s|^Dr\.\s/i.test(entry.name)) {
+      return locale === 'ar' ? `د. ${entry.name}` : `Dr. ${entry.name}`;
+    }
+    return entry.name;
+  }
+  if (uid.startsWith('demo_') || uid.startsWith('rel_demo_')) {
+    return locale === 'ar' ? 'حالة تجريبية' : 'Demo case';
+  }
+  return locale === 'ar' ? 'مستخدم غير معروف' : 'Unknown user';
+}
 
 export function AdminPortal({
   adminUid,
@@ -142,6 +249,11 @@ export function AdminPortal({
   });
   const [savingTrialCountry, setSavingTrialCountry] = useState<CountryCode | null>(null);
 
+  // Audit log user-name lookup & search state
+  const [resolvedAuditUsers, setResolvedAuditUsers] = useState<Record<string, DirectoryEntry | null>>({});
+  const requestedAuditUidsRef = React.useRef<Set<string>>(new Set());
+  const [auditSearch, setAuditSearch] = useState('');
+
   const loadAll = async () => {
     if (!isAdmin) {
       setLoading(false);
@@ -189,6 +301,108 @@ export function AdminPortal({
     loadAll();
   }, [isAdmin]);
 
+  const userDirectory = useMemo(() => {
+    const map = new Map<string, DirectoryEntry>();
+    for (const m of adminMembers) {
+      if (m.uid && m.displayName) {
+        map.set(m.uid, { name: m.displayName, role: 'admin' });
+      }
+    }
+    for (const d of doctors) {
+      if (d.uid && d.displayName && !map.has(d.uid)) {
+        map.set(d.uid, { name: d.displayName, role: 'doctor' });
+      }
+    }
+    for (const lk of doctorLinks) {
+      if (lk.memberUid && lk.memberName && !map.has(lk.memberUid)) {
+        map.set(lk.memberUid, { name: lk.memberName, role: lk.type });
+      }
+      if (lk.subjectUid && lk.subjectName && !map.has(lk.subjectUid)) {
+        map.set(lk.subjectUid, { name: lk.subjectName, role: 'patient' });
+      }
+    }
+    for (const s of subscriptions) {
+      if (s.subjectUid && s.patientName && !map.has(s.subjectUid)) {
+        map.set(s.subjectUid, { name: s.patientName, role: 'patient' });
+      }
+    }
+    for (const p of payments) {
+      if (p.patientUid && p.patientName && !map.has(p.patientUid)) {
+        map.set(p.patientUid, { name: p.patientName, role: 'patient' });
+      }
+    }
+    for (const [uid, entry] of Object.entries(resolvedAuditUsers)) {
+      if (entry && !map.has(uid)) {
+        map.set(uid, entry);
+      }
+    }
+    return map;
+  }, [adminMembers, doctors, doctorLinks, subscriptions, payments, resolvedAuditUsers]);
+
+  // Fetch any remaining audit UIDs from users/{uid} (allowed for admins by firestore.rules).
+  useEffect(() => {
+    if (!isAdmin || loading || audits.length === 0) return;
+    const missing = new Set<string>();
+    for (const a of audits) {
+      for (const uid of [a.actorUid, a.subjectUid]) {
+        if (!uid) continue;
+        if (uid.startsWith('demo_') || uid.startsWith('rel_demo_')) continue;
+        if (userDirectory.has(uid)) continue;
+        if (requestedAuditUidsRef.current.has(uid)) continue;
+        missing.add(uid);
+      }
+    }
+    if (missing.size === 0) return;
+    missing.forEach((uid) => requestedAuditUidsRef.current.add(uid));
+
+    let cancelled = false;
+    Promise.allSettled(
+      Array.from(missing).map(async (uid) => {
+        const profile = await getUserProfile(uid);
+        if (!profile) return { uid, entry: null as DirectoryEntry | null };
+        const role: DirectoryRole = profile.isDoctor ? 'doctor' : 'patient';
+        return { uid, entry: { name: profile.displayName, role } as DirectoryEntry };
+      })
+    ).then((results) => {
+      if (cancelled) return;
+      const updates: Record<string, DirectoryEntry | null> = {};
+      for (const r of results) {
+        if (r.status === 'fulfilled') {
+          updates[r.value.uid] = r.value.entry;
+        }
+      }
+      if (Object.keys(updates).length > 0) {
+        setResolvedAuditUsers((prev) => ({ ...prev, ...updates }));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, loading, audits, userDirectory]);
+
+  const filteredAudits = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    if (!q) return audits;
+    return audits.filter((a) => {
+      const actorEntry = userDirectory.get(a.actorUid);
+      const subjectEntry = a.subjectUid ? userDirectory.get(a.subjectUid) : undefined;
+      const haystack = [
+        actorEntry?.name || '',
+        subjectEntry?.name || '',
+        formatAuditAction(a.action, 'ar'),
+        formatAuditAction(a.action, 'en'),
+        formatAuditReason(a.action, a.reason, locale),
+        a.action,
+        a.actorUid,
+        a.subjectUid || '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [audits, auditSearch, userDirectory, locale]);
+
   const doctorLinkCounts = useMemo(() => {
     const counts = new Map<string, { name: string; active: number; total: number }>();
     for (const d of doctors) {
@@ -202,14 +416,6 @@ export function AdminPortal({
     }
     return counts;
   }, [doctors, doctorLinks]);
-
-  const freeTierDoctorsCount = useMemo(() => {
-    let n = 0;
-    doctorLinkCounts.forEach((v) => {
-      if (v.active > 10) n += 1;
-    });
-    return n;
-  }, [doctorLinkCounts]);
 
   const paidRevenueByCurrency = useMemo(() => {
     const sums: Record<string, number> = {};
@@ -432,7 +638,7 @@ export function AdminPortal({
           {/* A1 Business & Clinics */}
           {tab === 'business' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <Card>
                   <div className="text-xs text-[var(--mute)]">
                     {locale === 'ar' ? 'العيادات المسجلة' : 'Partner Clinics'}
@@ -450,12 +656,6 @@ export function AdminPortal({
                     {locale === 'ar' ? 'اشتراكات مرضى نشطة' : 'Active Patient Plans'}
                   </div>
                   <div className="text-2xl font-bold tabular-nums mt-1">{activeSubscriptions.length}</div>
-                </Card>
-                <Card>
-                  <div className="text-xs text-[var(--mute)]">
-                    {locale === 'ar' ? 'أطباء الباقة المجانية (>١٠)' : 'Free-Tier Doctors (>10)'}
-                  </div>
-                  <div className="text-2xl font-bold tabular-nums mt-1">{freeTierDoctorsCount}</div>
                 </Card>
               </div>
 
@@ -547,14 +747,14 @@ export function AdminPortal({
                       <CreditCard className="w-4 h-4 text-[var(--primary)]" strokeWidth={1.85} />
                       <span>
                         {locale === 'ar'
-                          ? 'دورة الاشتراك: تسجيل الدخول ← فترة تجريبية مجانية ← اشتراك إلزامي للمريض · الطبيب (>١٠ مرضى) مجانًا'
-                          : 'Payment Cycle: Login -> Admin Trial Period -> Mandated Patient Subscription · Doctor (>10 Patients) Free'}
+                          ? 'دورة الاشتراك: تسجيل الدخول ← فترة تجريبية مجانية ← اشتراك إلزامي للمريض'
+                          : 'Payment Cycle: Login -> Admin Trial Period -> Mandated Patient Subscription'}
                       </span>
                     </div>
                     <p className="text-xs text-[var(--ink-2)]">
                       {locale === 'ar'
-                        ? 'يحدد الأدمن مدة التجربة المجانية بالأيام لكل دولة قبل إلزام المريض بالاشتراك الشهري أو متعدد الشهور. الطبيب المرتبط بأكثر من ١٠ مرضى يستخدم التطبيق مجانًا بالكامل.'
-                        : 'Admin controls both the free trial length (in days) from account creation and monthly/multi-month patient plans. Doctors with >10 active linked patients use the app free.'}
+                        ? 'يحدد الأدمن مدة التجربة المجانية بالأيام لكل دولة قبل إلزام المريض بالاشتراك الشهري أو متعدد الشهور.'
+                        : 'Admin controls both the free trial length (in days) from account creation and monthly/multi-month patient plans.'}
                     </p>
                   </div>
                 </div>
@@ -634,7 +834,7 @@ export function AdminPortal({
               </Card>
 
               {/* Billing KPI Row */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <Card>
                   <div className="text-xs text-[var(--mute)]">
                     {locale === 'ar' ? 'إيرادات المرضى المحصّلة' : 'Collected Revenue'}
@@ -653,14 +853,6 @@ export function AdminPortal({
                   </div>
                   <div className="text-2xl font-bold tabular-nums mt-1 text-[var(--warm)]">
                     {pendingPayments.length}
-                  </div>
-                </Card>
-                <Card>
-                  <div className="text-xs text-[var(--mute)]">
-                    {locale === 'ar' ? 'أطباء مجانًا (>١٠ مرضى)' : 'Free Doctors (>10 Patients)'}
-                  </div>
-                  <div className="text-2xl font-bold tabular-nums mt-1 text-[var(--safe)]">
-                    {freeTierDoctorsCount}
                   </div>
                 </Card>
               </div>
@@ -975,80 +1167,7 @@ export function AdminPortal({
                 </Card>
               </div>
 
-              {/* Section 2: Doctor Free-Tier Eligibility Monitor (>10 linked patients) */}
-              <Card className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-semibold flex items-center gap-2">
-                    <Users className="w-5 h-5 text-[var(--safe)]" strokeWidth={1.75} />
-                    <span>
-                      {locale === 'ar'
-                        ? 'أهلية الأطباء للاستخدام المجاني (> ١٠ مرضى مرتبطين)'
-                        : 'Doctor Free-Tier Eligibility (> 10 Active Linked Patients)'}
-                    </span>
-                  </h3>
-                  <span className="text-xs text-[var(--mute)]">
-                    {locale === 'ar'
-                      ? 'لا يتحمل الطبيب أي رسوم اشتراك مريض أبدًا'
-                      : 'Doctors never pay patient subscription plans'}
-                  </span>
-                </div>
-
-                {doctorLinkCounts.size === 0 ? (
-                  <p className="text-sm text-[var(--mute)]">
-                    {locale === 'ar' ? 'لا يوجد أطباء أو روابط نشطة حتى الآن.' : 'No registered doctors or links yet.'}
-                  </p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-start border-collapse text-sm">
-                      <thead>
-                        <tr className="border-b border-[var(--line)] text-xs text-[var(--mute)]">
-                          <th className="py-2.5 px-3 text-start">{locale === 'ar' ? 'الطبيب' : 'Doctor'}</th>
-                          <th className="py-2.5 px-3 text-start">{locale === 'ar' ? 'العيادة / الترخيص' : 'Clinic / License'}</th>
-                          <th className="py-2.5 px-3 text-start">{locale === 'ar' ? 'المرضى المرتبطون' : 'Active Patients'}</th>
-                          <th className="py-2.5 px-3 text-start">{locale === 'ar' ? 'وضع الحساب' : 'Billing Tier'}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--line)]">
-                        {Array.from(doctorLinkCounts.entries()).map(([docUid, info]) => {
-                          const docProfile = doctors.find((d) => d.uid === docUid);
-                          const isFreeUnlocked = info.active > 10;
-                          return (
-                            <tr key={docUid}>
-                              <td className="py-3 px-3 font-medium">د. {docProfile?.displayName || info.name}</td>
-                              <td className="py-3 px-3 text-xs text-[var(--mute)]">
-                                {docProfile
-                                  ? `${docProfile.clinicName} · ${docProfile.licenseNo}`
-                                  : docUid.slice(0, 12)}
-                              </td>
-                              <td className="py-3 px-3 font-code tabular-nums">
-                                <span className="font-bold">{info.active}</span>
-                                <span className="text-xs text-[var(--mute)]"> / 11+</span>
-                              </td>
-                              <td className="py-3 px-3">
-                                {isFreeUnlocked ? (
-                                  <span className="text-xs font-semibold text-[var(--safe)]">
-                                    {locale === 'ar'
-                                      ? 'مجاني بالكامل (تجاوز ١٠ مرضى)'
-                                      : 'Free Tier Active (>10 patients)'}
-                                  </span>
-                                ) : (
-                                  <span className="text-xs text-[var(--ink-2)]">
-                                    {locale === 'ar'
-                                      ? `متبقي ${11 - info.active} للباقة المجانية`
-                                      : `${11 - info.active} more for free tier (patient-pays)`}
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </Card>
-
-              {/* Section 3: Pending Patient Payment Approvals + Manual Grant */}
+              {/* Section 2: Pending Patient Payment Approvals + Manual Grant */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <Card className="lg:col-span-7 space-y-3">
                   <h3 className="font-semibold">
@@ -1422,9 +1541,8 @@ export function AdminPortal({
                           <div className="font-semibold">د. {d.displayName}</div>
                           <div className="text-xs text-[var(--mute)]">
                             {d.clinicName} · <span className="font-code">{d.licenseNo}</span> ({d.authority}) · {d.country} ·{' '}
-                            <span className={activeCount > 10 ? 'text-[var(--safe)] font-semibold' : ''}>
+                            <span>
                               {activeCount} {locale === 'ar' ? 'مرضى مرتبطين' : 'linked patients'}
-                              {activeCount > 10 ? (locale === 'ar' ? ' (مجاني)' : ' (Free Tier)') : ''}
                             </span>
                           </div>
                         </div>
@@ -1903,26 +2021,97 @@ export function AdminPortal({
 
           {/* A2 Audit Log */}
           {tab === 'audit' && (
-            <Card className="space-y-3">
-              <h3 className="font-semibold flex items-center gap-2">
-                <FileText className="w-5 h-5 text-[var(--primary)]" strokeWidth={1.75} />
-                <span>{t(locale, 'A2_auditTab')}</span>
-              </h3>
-              <div className="divide-y divide-[var(--line)] text-sm">
-                {audits.map((a) => (
-                  <div key={a.id} className="py-2.5 flex items-center justify-between gap-4">
-                    <div>
-                      <span className="font-code text-xs px-2 py-0.5 rounded bg-[var(--bg)] border border-[var(--line)]">
-                        {a.action}
-                      </span>
-                      <span className="ms-2 text-xs text-[var(--mute)]">
-                        actor: <span className="font-code">{a.actorUid.slice(0, 10)}</span>
-                        {a.reason ? ` · ${a.reason}` : ''}
-                      </span>
-                    </div>
-                  </div>
-                ))}
+            <Card className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold flex items-center gap-2">
+                    <FileText className="w-5 h-5 text-[var(--primary)]" strokeWidth={1.75} />
+                    <span>{t(locale, 'A2_auditTab')}</span>
+                  </h3>
+                  <p className="text-xs text-[var(--mute)] mt-0.5">
+                    {locale === 'ar'
+                      ? `عرض ${filteredAudits.length} من أحدث ${audits.length} عملية`
+                      : `Showing ${filteredAudits.length} of latest ${audits.length} events`}
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-72">
+                  <Search
+                    className="w-4 h-4 text-[var(--mute)] absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none"
+                    strokeWidth={1.75}
+                  />
+                  <input
+                    type="text"
+                    value={auditSearch}
+                    onChange={(e) => setAuditSearch(e.target.value)}
+                    placeholder={
+                      locale === 'ar' ? 'ابحث بالاسم أو نوع العملية...' : 'Search by user name or action...'
+                    }
+                    className="w-full min-h-[38px] ps-9 pe-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm focus:outline-none focus:border-[var(--primary)]"
+                  />
+                </div>
               </div>
+
+              {filteredAudits.length === 0 ? (
+                <div className="py-8 text-center text-sm text-[var(--mute)]">
+                  {locale === 'ar' ? 'لا توجد سجلات مطابقة.' : 'No matching audit entries.'}
+                </div>
+              ) : (
+                <div className="divide-y divide-[var(--line)] text-sm">
+                  {filteredAudits.map((a) => {
+                    const actorEntry = userDirectory.get(a.actorUid);
+                    const actorName = formatDirectoryName(actorEntry, a.actorUid, locale);
+                    const actorRole = actorEntry?.role ? ROLE_LABELS[actorEntry.role] : null;
+                    const showSubject = Boolean(a.subjectUid && a.subjectUid !== a.actorUid);
+                    const subjectEntry = showSubject && a.subjectUid ? userDirectory.get(a.subjectUid) : undefined;
+                    const subjectName =
+                      showSubject && a.subjectUid
+                        ? formatDirectoryName(subjectEntry, a.subjectUid, locale)
+                        : '';
+                    const actionLabel = formatAuditAction(a.action, locale);
+                    const reasonLabel = formatAuditReason(a.action, a.reason, locale);
+                    const timeLabel = formatAuditTimestamp(a.at, locale);
+
+                    return (
+                      <div
+                        key={a.id}
+                        className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="font-semibold text-[var(--ink)]" title={a.actorUid}>
+                              {actorName}
+                            </span>
+                            {actorRole && (
+                              <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-[var(--bg)] border border-[var(--line)] text-[var(--mute)]">
+                                {locale === 'ar' ? actorRole.ar : actorRole.en}
+                              </span>
+                            )}
+                            <span className="text-[var(--mute)]">·</span>
+                            <span className="font-medium text-[var(--primary)]">{actionLabel}</span>
+                          </div>
+                          {(showSubject || reasonLabel) && (
+                            <div className="text-xs text-[var(--mute)] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              {showSubject && a.subjectUid && (
+                                <span title={a.subjectUid}>
+                                  {locale === 'ar' ? 'المتعلق بـ: ' : 'For: '}
+                                  <span className="text-[var(--ink)] font-medium">{subjectName}</span>
+                                </span>
+                              )}
+                              {showSubject && reasonLabel && <span>·</span>}
+                              {reasonLabel && <span title={a.reason}>{reasonLabel}</span>}
+                            </div>
+                          )}
+                        </div>
+                        {timeLabel && (
+                          <div className="text-xs text-[var(--mute)] tabular-nums shrink-0 whitespace-nowrap">
+                            {timeLabel}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </Card>
           )}
         </>
