@@ -433,6 +433,56 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["date", "entries", "takenCount", "missedCount", "skippedCount", "source", "createdAt", "updatedAt"]
+    },
+    "QuestionnaireResult": {
+      "title": "QuestionnaireResult",
+      "description": "Periodic validated PHQ-9 or GAD-7 questionnaire result stored separately from daily indicators",
+      "type": "object",
+      "properties": {
+        "instrument": { "type": "string", "enum": ["phq9", "gad7"] },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9\\-]+$" },
+        "items": { "type": "array" },
+        "total": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["instrument", "date", "items", "total", "createdAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Server-created in-app notification inbox item; recipients can only mark readAt/ackAt",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string" },
+        "titleAr": { "type": "string" },
+        "titleEn": { "type": "string" },
+        "bodyAr": { "type": "string" },
+        "bodyEn": { "type": "string" },
+        "target": { "type": "string" },
+        "subjectUid": { "type": "string" },
+        "alertId": { "type": "string" },
+        "level": { "type": "integer" },
+        "requiresAck": { "type": "boolean" },
+        "ackAt": { "type": "string", "format": "date-time" },
+        "readAt": { "type": "string", "format": "date-time" },
+        "attempts": { "type": "integer" },
+        "nextAttemptAt": { "type": "string" },
+        "deliveries": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid"]
+    },
+    "PushSubscription": {
+      "title": "PushSubscription",
+      "description": "Web Push browser subscription registered by a user for alert delivery",
+      "type": "object",
+      "properties": {
+        "endpoint": { "type": "string", "minLength": 10, "maxLength": 1000, "pattern": "^https://.*" },
+        "keys": { "type": "object" },
+        "userAgent": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["endpoint", "keys", "createdAt"]
     }
   },
   "firestore": {
@@ -443,6 +493,10 @@
     "/users/{uid}/private/info": {
       "schema": { "$ref": "#/entities/UserPrivateInfo" },
       "description": "Isolated user PII contact document"
+    },
+    "/users/{uid}/pushSubscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/PushSubscription" },
+      "description": "Web Push browser subscriptions for the owning user"
     },
     "/doctors/{uid}": {
       "schema": { "$ref": "#/entities/DoctorProfile" },
@@ -463,6 +517,10 @@
     "/subjects/{subjectUid}/checkins/{dateId}": {
       "schema": { "$ref": "#/entities/DailyCheckin" },
       "description": "Daily check-ins and deterministic scale scores"
+    },
+    "/subjects/{subjectUid}/questionnaires/{qId}": {
+      "schema": { "$ref": "#/entities/QuestionnaireResult" },
+      "description": "Periodic validated PHQ-9 and GAD-7 results (immutable once created)"
     },
     "/subjects/{subjectUid}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
@@ -527,6 +585,10 @@
     "/adminInvites/{inviteId}": {
       "schema": { "$ref": "#/entities/AdminInvite" },
       "description": "Admin-created pre-approvals for new admins by email or phone"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Server-created in-app notification inbox for all roles"
     }
   }
 }

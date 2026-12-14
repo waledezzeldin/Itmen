@@ -14,6 +14,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { BUNDLED_SAFETY_CONFIG, CONSENT_VERSION } from '../shared/safetyConfig';
+import { buildDemoPersonas } from '../shared/demoPersonas';
 import {
   AdminInvite,
   AdminMember,
@@ -1063,141 +1064,90 @@ export async function createClinic(
 }
 
 // ─── Guarded Competition Demo Persona Seeding (Explicit User Action Only) ─────
+const DEMO_SUBCOLLECTIONS = [
+  'checkins',
+  'questionnaires',
+  'messages',
+  'alerts',
+  'appointments',
+  'relativeReports',
+  'summaries',
+  'medications',
+  'medicationLogs',
+] as const;
+
+async function clearDemoPersonaSubcollections(subjectUid: string): Promise<void> {
+  const refsToDelete = [];
+  for (const sub of DEMO_SUBCOLLECTIONS) {
+    const snap = await getDocs(query(collection(db, 'subjects', subjectUid, sub), limit(200))).catch(() => null);
+    if (!snap) continue;
+    for (const d of snap.docs) refsToDelete.push(d.ref);
+  }
+  for (let i = 0; i < refsToDelete.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const ref of refsToDelete.slice(i, i + 400)) batch.delete(ref);
+    await batch.commit();
+  }
+}
+
 export async function seedCompetitionDemoPersonas(
   doctorUid: string,
   doctorName: string
 ): Promise<void> {
-  const prefix = doctorUid.slice(0, 8);
-  const personas = [
-    {
-      uid: `demo_karim_${prefix}`,
-      displayName: 'كريم (حالة افتراضية - ثنائي القطب)',
-      country: 'EG' as CountryCode,
-      dialect: 'egyptian' as const,
-      protocolIds: ['mood', 'bipolar', 'risk'] as ProtocolModuleId[],
-      currentRiskLevel: 2 as RiskLevel,
-      nextAppointmentAt: new Date(Date.now() + 2 * 86400000).toISOString(),
-      checkins: [
-        { dOffset: 4, mood: 6, sleep: 7, energy: 3, phq2: 1, asrm: 1, risk: 0 as RiskLevel, text: 'الأسبوع بدأ هادي والشغل ماشي كويس.' },
-        { dOffset: 3, mood: 6, sleep: 6.5, energy: 3, phq2: 1, asrm: 2, risk: 0 as RiskLevel, text: 'سهران شوية بخلص مشروع.' },
-        { dOffset: 2, mood: 8, sleep: 4, energy: 5, phq2: 0, asrm: 5, risk: 0 as RiskLevel, text: 'حاسس بطاقة كبيرة جدًا وببدأ مشاريع جديدة.' },
-        { dOffset: 1, mood: 8, sleep: 3.5, energy: 5, phq2: 0, asrm: 6, risk: 2 as RiskLevel, text: 'مش محتاج أنام كتير، دماغي شغالة بسرعة ومشروع جديد جاي.' },
-      ],
-      alert: {
-        id: 'alert_karim_1',
-        level: 2 as const,
-        reasons: ['Sleep <= 4h for 2 consecutive nights', 'Elevated ASRM mania indicator'],
-        source: 'rules' as const,
-      },
-      relReport: {
-        id: 'relrep_karim_1',
-        relativeName: 'منى (أخت كريم - حالة افتراضية)',
-        type: 'pre_session' as const,
-        answers: [
-          { questionId: 'rel_sleep', label: 'النوم', value: 'أقل من العادي بكتير (صاحي لحد الفجر)', score: 2 },
-          { questionId: 'rel_mood_swings', label: 'تقلبات المزاج', value: 'نشيط زيادة وكلام سريع جدًا', score: 2 },
-          { questionId: 'rel_medication', label: 'الالتزام بالدواء', value: 'فوّت أيام قليلة', score: 1 },
-        ],
-        freeText: 'هو بيقول إنه نايم كويس، بس بيفضل صاحي لحد ٥ الفجر وبيشتري حاجات كتير أونلاين.',
-        riskLevel: 2 as RiskLevel,
-        riskReasons: ['Observed marked sleep reduction and overspending'],
-      },
-    },
-    {
-      uid: `demo_sara_${prefix}`,
-      displayName: 'سارة (حالة افتراضية - اكتئاب)',
-      country: 'AE' as CountryCode,
-      dialect: 'gulf' as const,
-      protocolIds: ['mood', 'depression', 'risk'] as ProtocolModuleId[],
-      currentRiskLevel: 1 as RiskLevel,
-      nextAppointmentAt: new Date(Date.now() + 4 * 86400000).toISOString(),
-      checkins: [
-        { dOffset: 4, mood: 4, sleep: 8, energy: 2, phq2: 3, asrm: 0, risk: 0 as RiskLevel, text: 'تعبانة شوية وماليش نفس أخرج.' },
-        { dOffset: 3, mood: 4, sleep: 9, energy: 2, phq2: 4, asrm: 0, risk: 0 as RiskLevel, text: 'أيام تقيلة بس بحاول.' },
-        { dOffset: 2, mood: 3, sleep: 9.5, energy: 1, phq2: 4, asrm: 0, risk: 1 as RiskLevel, text: 'ما خدتش الدوا امبارح نسيت.' },
-        { dOffset: 1, mood: 4, sleep: 8.5, energy: 2, phq2: 3, asrm: 0, risk: 1 as RiskLevel, text: 'أهدى شوية النهارده.' },
-      ],
-      alert: {
-        id: 'alert_sara_1',
-        level: 1 as const,
-        reasons: ['Low mood for 3 consecutive days', 'Missed scheduled medication'],
-        source: 'rules' as const,
-      },
-      relReport: null,
-    },
-    {
-      uid: `demo_nour_${prefix}`,
-      displayName: 'نور (حالة افتراضية - قلق)',
-      country: 'SA' as CountryCode,
-      dialect: 'msa' as const,
-      protocolIds: ['mood', 'anxiety'] as ProtocolModuleId[],
-      currentRiskLevel: 0 as RiskLevel,
-      nextAppointmentAt: new Date(Date.now() + 7 * 86400000).toISOString(),
-      checkins: [
-        { dOffset: 4, mood: 6, sleep: 7, energy: 3, phq2: 1, asrm: 0, risk: 0 as RiskLevel, text: 'توتر خفيف قبل الشغل.' },
-        { dOffset: 3, mood: 7, sleep: 7.5, energy: 4, phq2: 0, asrm: 0, risk: 0 as RiskLevel, text: 'أحسن كتير بعد التمشية.' },
-        { dOffset: 2, mood: 7, sleep: 7.5, energy: 4, phq2: 0, asrm: 0, risk: 0 as RiskLevel, text: 'يوم مستقر.' },
-        { dOffset: 1, mood: 8, sleep: 8, energy: 4, phq2: 0, asrm: 0, risk: 0 as RiskLevel, text: 'نوم مريح وهدوء.' },
-      ],
-      alert: null,
-      relReport: null,
-    },
-  ];
+  const safeDoctorName = (doctorName || 'Doctor').trim().slice(0, 80);
+  const personas = buildDemoPersonas({ doctorUid, doctorName: safeDoctorName });
+  const existingLinks = await listMyLinksAsMember(doctorUid).catch(() => []);
+  const existingLinkIds = new Set(existingLinks.map((l) => l.id));
 
   for (const p of personas) {
-    const latest = p.checkins[p.checkins.length - 1];
-    const latestDate = new Date(Date.now() - latest.dOffset * 86400000).toISOString().slice(0, 10);
-
     const subjRef = doc(db, 'subjects', p.uid);
     const existingSubj = await getDoc(subjRef).catch(() => null);
-    if (!existingSubj?.exists()) {
+    const isExisting = !!existingSubj?.exists();
+
+    if (!isExisting) {
       await setDoc(subjRef, {
         uid: p.uid,
-        displayName: p.displayName,
+        displayName: p.displayName.slice(0, 80),
         country: p.country,
         dialect: p.dialect,
-        protocolIds: p.protocolIds,
+        protocolIds: p.protocolIds.slice(0, 10),
         consent: {
-          shareWithDoctor: true,
-          shareChatWithDoctor: true,
-          alertTrustedContact: true,
-          allowRelativeReports: true,
+          ...p.consent,
           version: CONSENT_VERSION,
-          signedAt: new Date().toISOString(),
         },
         currentRiskLevel: p.currentRiskLevel,
-        nextAppointmentAt: p.nextAppointmentAt,
-        lastCheckinDate: latestDate,
-        lastMood: latest.mood,
-        lastSleep: latest.sleep,
-        missedStreak: 0,
+        ...(p.nextAppointmentAt ? { nextAppointmentAt: p.nextAppointmentAt.slice(0, 40) } : {}),
+        lastCheckinDate: p.lastCheckinDate,
+        lastMood: p.lastMood,
+        lastSleep: p.lastSleep,
+        missedStreak: p.missedStreak,
         isSyntheticDemo: true,
         demoOwnerUid: doctorUid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } else {
+      // Matches firestore.rules allow update keys for isDemoDoctorOwner
       await updateDoc(subjRef, {
-        protocolIds: p.protocolIds,
-        nextAppointmentAt: p.nextAppointmentAt,
+        protocolIds: p.protocolIds.slice(0, 10),
+        ...(p.nextAppointmentAt ? { nextAppointmentAt: p.nextAppointmentAt.slice(0, 40) } : {}),
         currentRiskLevel: p.currentRiskLevel,
-        lastCheckinDate: latestDate,
-        lastMood: latest.mood,
-        lastSleep: latest.sleep,
-        missedStreak: 0,
+        lastCheckinDate: p.lastCheckinDate,
+        lastMood: p.lastMood,
+        lastSleep: p.lastSleep,
+        missedStreak: p.missedStreak,
         updatedAt: serverTimestamp(),
       });
     }
 
     const linkId = `${p.uid}_${doctorUid}_doctor`;
-    const existingLinks = await listMyLinksAsMember(doctorUid).catch(() => []);
-    if (!existingLinks.some((l) => l.id === linkId)) {
+    if (!existingLinkIds.has(linkId)) {
       await setDoc(doc(db, 'links', linkId), {
         id: linkId,
         subjectUid: p.uid,
         memberUid: doctorUid,
-        subjectName: p.displayName,
-        memberName: doctorName,
+        subjectName: p.displayName.slice(0, 80),
+        memberName: safeDoctorName,
         type: 'doctor',
         relation: 'doctor',
         permissions: { receiveAlerts: true, submitReports: false, viewReportContentBySubject: false },
@@ -1206,195 +1156,150 @@ export async function seedCompetitionDemoPersonas(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      existingLinkIds.add(linkId);
     }
+
+    // Re-seeding replaces old demo subcollections cleanly (handles immutable rules + createdAt invariance)
+    if (isExisting) {
+      await clearDemoPersonaSubcollections(p.uid);
+    }
+
+    const batch = writeBatch(db);
 
     for (const c of p.checkins) {
-      const dateStr = new Date(Date.now() - c.dOffset * 86400000).toISOString().slice(0, 10);
-      const chkRef = doc(db, 'subjects', p.uid, 'checkins', dateStr);
-      const chkExists = await getDoc(chkRef).catch(() => null);
-      if (!chkExists?.exists()) {
-        // Synthetic raw daily indicators (no scaled pseudo-totals).
-        const demoIndicators: Record<string, number> = { energy_daily: c.energy };
-        if (p.protocolIds.includes('depression')) demoIndicators.phq_interest = Math.min(3, Math.round(c.phq2 / 2));
-        if (p.protocolIds.includes('bipolar')) demoIndicators.asrm_elevated = Math.min(3, Math.round(c.asrm / 3));
-        if (p.protocolIds.includes('anxiety')) demoIndicators.gad_nervous = c.mood <= 6 ? 1 : 0;
-        const demoAnswers = [
-          { questionId: 'mood_daily', module: 'mood', value: Math.round(c.mood / 2) },
-          { questionId: 'sleep_hours', module: 'mood', value: c.sleep },
-          ...Object.entries(demoIndicators).map(([questionId, value]) => ({
-            questionId,
-            module: questionId === 'energy_daily' ? 'mood' : questionId === 'phq_interest' ? 'depression' : questionId === 'asrm_elevated' ? 'bipolar' : 'anxiety',
-            value,
-          })),
-        ];
-        await setDoc(chkRef, {
-          date: dateStr,
-          answers: demoAnswers,
-          scores: {
-            mood: c.mood,
-            sleepHours: c.sleep,
-            energy: c.energy,
-            indicators: demoIndicators,
-            medicationTaken: true,
-          },
-          freeText: c.text,
-          riskLevel: c.risk,
-          riskReasons: c.risk >= 2 ? ['Sleep <= 4h for 2 consecutive nights'] : [],
-          riskSource: 'rules',
-          missed: false,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    }
-    if (p.alert) {
-      const alertRef = doc(db, 'subjects', p.uid, 'alerts', p.alert.id);
-      const alertExists = await getDoc(alertRef).catch(() => null);
-      if (!alertExists?.exists()) {
-        await setDoc(alertRef, {
-          level: p.alert.level,
-          reasons: p.alert.reasons,
-          source: p.alert.source,
-          safetyScreenShown: false,
-          deliveries: ['doctor_dashboard'],
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    }
-    if (p.relReport) {
-      const relRef = doc(db, 'subjects', p.uid, 'relativeReports', p.relReport.id);
-      const relExists = await getDoc(relRef).catch(() => null);
-      if (!relExists?.exists()) {
-        await setDoc(relRef, {
-          relativeUid: `rel_demo_${prefix}`,
-          relativeName: p.relReport.relativeName,
-          type: p.relReport.type,
-          answers: p.relReport.answers,
-          freeText: p.relReport.freeText,
-          riskLevel: p.relReport.riskLevel,
-          riskReasons: p.relReport.riskReasons,
-          submittedAt: new Date().toISOString(),
-          createdAt: serverTimestamp(),
-        });
-      }
+      batch.set(doc(db, 'subjects', p.uid, 'checkins', c.date), {
+        date: c.date,
+        answers: c.answers.slice(0, 10),
+        scores: c.scores,
+        ...(c.freeText ? { freeText: c.freeText.slice(0, 2000) } : {}),
+        riskLevel: c.riskLevel,
+        riskReasons: c.riskReasons.slice(0, 10),
+        riskSource: c.riskSource,
+        missed: c.missed,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     }
 
-    // Seed sample medications (including an active gradual taper for Sara) and missed-dose logs
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const shiftDate = (delta: number) =>
-      new Date(Date.now() + delta * 86400000).toISOString().slice(0, 10);
-
-    if (p.uid.startsWith('demo_karim_')) {
-      const m1Ref = doc(db, 'subjects', p.uid, 'medications', 'med_karim_quetiapine');
-      if (!(await getDoc(m1Ref).catch(() => null))?.exists()) {
-        await setDoc(m1Ref, {
-          id: 'med_karim_quetiapine',
-          name: 'Quetiapine (Seroquel)',
-          form: 'tablet',
-          doseAmount: 100,
-          doseUnit: 'mg',
-          frequency: 'once_daily',
-          timesOfDay: ['bedtime'],
-          instructions: 'قبل النوم بنصف ساعة مع كوب ماء',
-          status: 'active',
-          startDate: shiftDate(-30),
-          taperSteps: [],
-          prescribedByUid: doctorUid,
-          prescribedByName: doctorName.slice(0, 80),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      const m2Ref = doc(db, 'subjects', p.uid, 'medications', 'med_karim_lithium');
-      if (!(await getDoc(m2Ref).catch(() => null))?.exists()) {
-        await setDoc(m2Ref, {
-          id: 'med_karim_lithium',
-          name: 'Lithium Carbonate',
-          form: 'tablet',
-          doseAmount: 300,
-          doseUnit: 'mg',
-          frequency: 'twice_daily',
-          timesOfDay: ['morning', 'evening'],
-          instructions: 'مع الأكل وشرب ماء كفاية',
-          status: 'active',
-          startDate: shiftDate(-45),
-          taperSteps: [],
-          prescribedByUid: doctorUid,
-          prescribedByName: doctorName.slice(0, 80),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      const log1Date = shiftDate(-1);
-      const log1Ref = doc(db, 'subjects', p.uid, 'medicationLogs', log1Date);
-      if (!(await getDoc(log1Ref).catch(() => null))?.exists()) {
-        await setDoc(log1Ref, {
-          date: log1Date,
-          entries: [
-            {
-              medId: 'med_karim_quetiapine',
-              medName: 'Quetiapine (Seroquel)',
-              prescribedDoseAmount: 100,
-              prescribedDoseUnit: 'mg',
-              isTapering: false,
-              status: 'missed',
-              missedReason: 'felt_better',
-              note: 'حسيت إني مش محتاج أنام بدري',
-              loggedAt: new Date(Date.now() - 86400000).toISOString(),
-            },
-            {
-              medId: 'med_karim_lithium',
-              medName: 'Lithium Carbonate',
-              prescribedDoseAmount: 300,
-              prescribedDoseUnit: 'mg',
-              isTapering: false,
-              status: 'taken',
-              loggedAt: new Date(Date.now() - 86400000).toISOString(),
-            },
-          ],
-          takenCount: 1,
-          missedCount: 1,
-          skippedCount: 0,
-          source: 'checkin',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-    } else if (p.uid.startsWith('demo_sara_')) {
-      const m1Ref = doc(db, 'subjects', p.uid, 'medications', 'med_sara_sertraline');
-      if (!(await getDoc(m1Ref).catch(() => null))?.exists()) {
-        await setDoc(m1Ref, {
-          id: 'med_sara_sertraline',
-          name: 'Sertraline (Lustral)',
-          form: 'tablet',
-          doseAmount: 50,
-          doseUnit: 'mg',
-          frequency: 'once_daily',
-          timesOfDay: ['morning'],
-          instructions: 'بعد الفطار',
-          status: 'tapering',
-          startDate: shiftDate(-60),
-          taperSteps: [
-            {
-              stepOrder: 1,
-              doseAmount: 25,
-              doseUnit: 'mg',
-              doseRatioLabel: 'نصف الجرعة (50%)',
-              startDate: todayStr,
-              endDate: shiftDate(6),
-              note: 'نصف الجرعة لمدة أسبوع ثم إيقاف كامل',
-            },
-          ],
-          stopDate: shiftDate(7),
-          stopReason: 'خطة تخفيف تدريجي تمهيدًا للإيقاف الآمن',
-          prescribedByUid: doctorUid,
-          prescribedByName: doctorName.slice(0, 80),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
+    for (const qRes of p.questionnaires) {
+      const qId = qRes.id || `${qRes.instrument}_${qRes.date}`;
+      batch.set(doc(db, 'subjects', p.uid, 'questionnaires', qId), {
+        instrument: qRes.instrument,
+        date: qRes.date,
+        items: qRes.items.slice(0, 9),
+        total: qRes.total,
+        createdAt: serverTimestamp(),
+      });
     }
+
+    for (const med of p.medications) {
+      batch.set(doc(db, 'subjects', p.uid, 'medications', med.id), {
+        id: med.id,
+        name: med.name.slice(0, 100),
+        form: med.form,
+        doseAmount: med.doseAmount,
+        doseUnit: med.doseUnit,
+        ...(med.doseLabel ? { doseLabel: med.doseLabel.slice(0, 80) } : {}),
+        frequency: med.frequency,
+        timesOfDay: med.timesOfDay.slice(0, 4),
+        ...(med.instructions ? { instructions: med.instructions.slice(0, 300) } : {}),
+        status: med.status,
+        startDate: med.startDate,
+        taperSteps: med.taperSteps.slice(0, 12),
+        ...(med.stopDate ? { stopDate: med.stopDate } : {}),
+        ...(med.stopReason ? { stopReason: med.stopReason.slice(0, 300) } : {}),
+        prescribedByUid: med.prescribedByUid,
+        prescribedByName: med.prescribedByName.slice(0, 80),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    for (const log of p.medicationLogs) {
+      batch.set(doc(db, 'subjects', p.uid, 'medicationLogs', log.date), {
+        date: log.date,
+        entries: log.entries.slice(0, 20),
+        takenCount: log.takenCount,
+        missedCount: log.missedCount,
+        skippedCount: log.skippedCount,
+        source: log.source,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    for (const al of p.alerts) {
+      const alertId = al.id || makeSafeId('alert');
+      batch.set(doc(db, 'subjects', p.uid, 'alerts', alertId), {
+        level: al.level,
+        reasons: al.reasons.slice(0, 10),
+        source: al.source,
+        safetyScreenShown: al.safetyScreenShown,
+        ...(al.ackAt ? { ackAt: al.ackAt.slice(0, 40) } : {}),
+        ...(al.ackByUid ? { ackByUid: al.ackByUid } : {}),
+        ...(al.doctorNote ? { doctorNote: al.doctorNote.slice(0, 1000) } : {}),
+        ...(al.contactCalledBack !== undefined ? { contactCalledBack: al.contactCalledBack } : {}),
+        ...(al.deliveries ? { deliveries: al.deliveries.slice(0, 10) } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    for (const rep of p.relativeReports) {
+      const repId = rep.id || makeSafeId('relrep');
+      batch.set(doc(db, 'subjects', p.uid, 'relativeReports', repId), {
+        relativeUid: rep.relativeUid,
+        relativeName: rep.relativeName.slice(0, 80),
+        type: rep.type,
+        answers: rep.answers.slice(0, 12),
+        ...(rep.concernChips ? { concernChips: rep.concernChips.slice(0, 10) } : {}),
+        ...(rep.freeText ? { freeText: rep.freeText.slice(0, 2000) } : {}),
+        riskLevel: rep.riskLevel,
+        riskReasons: rep.riskReasons.slice(0, 10),
+        submittedAt: rep.submittedAt.slice(0, 40),
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    for (const msg of p.messages) {
+      batch.set(doc(db, 'subjects', p.uid, 'messages', msg.id), {
+        role: msg.role,
+        text: msg.text.slice(0, 2000),
+        riskLevel: msg.riskLevel,
+        ...(msg.riskReason ? { riskReason: msg.riskReason.slice(0, 400) } : {}),
+        dayKey: msg.dayKey,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    for (const appt of p.appointments) {
+      batch.set(doc(db, 'subjects', p.uid, 'appointments', appt.id), {
+        at: appt.at.slice(0, 40),
+        doctorUid: appt.doctorUid,
+        doctorName: appt.doctorName.slice(0, 80),
+        status: appt.status,
+        ...(appt.notes ? { notes: appt.notes.slice(0, 500) } : {}),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    for (const sum of p.summaries) {
+      batch.set(doc(db, 'subjects', p.uid, 'summaries', sum.id), {
+        period: sum.period.slice(0, 60),
+        text: sum.text.slice(0, 6000),
+        ...(sum.trendSummary ? { trendSummary: sum.trendSummary.slice(0, 1500) } : {}),
+        discrepancies: sum.discrepancies.slice(0, 10),
+        suggestedQuestions: sum.suggestedQuestions.slice(0, 10),
+        citations: sum.citations.slice(0, 20),
+        modelVersion: sum.modelVersion.slice(0, 80),
+        promptVersion: sum.promptVersion.slice(0, 40),
+        generatedAt: sum.generatedAt.slice(0, 40),
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
   }
 }
 
