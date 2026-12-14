@@ -27,8 +27,10 @@ export const RESEND_MINUTES = 15;
 export const MAX_ATTEMPTS = Math.max(1, Number(process.env.NOTIFY_MAX_ATTEMPTS) || 8);
 
 export class NotifyError extends Error {
-  constructor(public status: number, message: string) {
+  status: number;
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
   }
 }
 

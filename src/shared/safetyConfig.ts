@@ -1,4 +1,4 @@
-import { CountryCode, PlatformConfig } from './types';
+import type { CountryCode, PlatformConfig } from './types.ts';
 
 export const DEFAULT_TRIAL_DAYS = 14;
 
