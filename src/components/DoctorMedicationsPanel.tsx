@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Clock,
   Edit3,
+  Lock,
   Pill,
   Plus,
   RotateCcw,
@@ -80,6 +81,8 @@ export function DoctorMedicationsPanel({
   doctorName,
   medications,
   medicationLogs,
+  canPrescribe = true,
+  doctorRoleLabel,
   onChanged,
 }: {
   locale: Locale;
@@ -88,6 +91,8 @@ export function DoctorMedicationsPanel({
   doctorName: string;
   medications: Medication[];
   medicationLogs: DailyMedicationLog[];
+  canPrescribe?: boolean;
+  doctorRoleLabel?: string;
   onChanged: () => Promise<void>;
 }) {
   const todayId = localDateId();
@@ -364,11 +369,36 @@ export function DoctorMedicationsPanel({
           </p>
         </div>
 
-        <Button variant="primary" onClick={openAddForm}>
-          <Plus className="w-4 h-4" />
-          <span>{locale === 'ar' ? 'إضافة دواء جديد' : 'Add Medication'}</span>
-        </Button>
+        {canPrescribe ? (
+          <Button variant="primary" onClick={openAddForm}>
+            <Plus className="w-4 h-4" />
+            <span>{locale === 'ar' ? 'إضافة دواء جديد' : 'Add Medication'}</span>
+          </Button>
+        ) : (
+          <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[10px] border border-[var(--line)] bg-[var(--surface)] text-xs font-medium text-[var(--mute)]">
+            <Lock className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+            <span>{locale === 'ar' ? 'عرض فقط' : 'Read-only'}</span>
+          </div>
+        )}
       </div>
+
+      {!canPrescribe && (
+        <div className="p-3.5 rounded-[12px] border border-[var(--line)] bg-[var(--surface)] text-sm text-[var(--ink-2)] flex items-start gap-2.5">
+          <Lock className="w-4 h-4 text-[var(--primary)] shrink-0 mt-0.5" strokeWidth={1.75} />
+          <div className="space-y-0.5">
+            <div className="font-semibold text-[var(--ink)]">
+              {locale === 'ar'
+                ? 'صلاحية الاطلاع فقط على الأدوية'
+                : 'Read-only medication access'}
+            </div>
+            <p className="text-xs text-[var(--mute)] leading-relaxed">
+              {locale === 'ar'
+                ? `دورك الحالي لدى هذا المريض هو «${doctorRoleLabel || 'معالج'}». إضافة أو تعديل أو إيقاف الأدوية متاح فقط للطبيب النفسي المعيّن من قِبل المريض. يمكنك إضافة ملاحظة للطبيب النفسي من تبويب «ملاحظات الأطباء».`
+                : `Your role on this care team is ${doctorRoleLabel || 'Therapist'}. Only the patient's assigned Psychiatrist can prescribe, edit, taper, or stop medications. Use the Team Notes tab to leave a note for the prescribing psychiatrist.`}
+            </p>
+          </div>
+        </div>
+      )}
 
       {statusMsg && (
         <div className="p-3 rounded-[12px] border border-[var(--safe)]/40 bg-[var(--safe-soft)]/35 text-sm text-[var(--safe)] font-medium flex items-center gap-2">
@@ -972,7 +1002,11 @@ export function DoctorMedicationsPanel({
         <Card className="py-10 text-center space-y-3">
           <Pill className="w-8 h-8 text-[var(--mute)] mx-auto opacity-60" strokeWidth={1.75} />
           <p className="text-sm text-[var(--mute)]">
-            {locale === 'ar'
+            {!canPrescribe
+              ? locale === 'ar'
+                ? 'لا توجد أدوية مسجلة لهذا المريض حالياً.'
+                : 'No medications have been prescribed for this patient yet.'
+              : locale === 'ar'
               ? 'خطة الأدوية فاضية لحد دلوقتي. اضغط «إضافة دواء» لبدء تتبع الجرعات والالتزام.'
               : "The doctor's medication plan is empty. Click Add Medication to start dose and adherence tracking."}
           </p>
@@ -1034,57 +1068,59 @@ export function DoctorMedicationsPanel({
                     )}
                   </div>
 
-                  {/* Doctor Action Buttons */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="secondary"
-                      onClick={() => openEditForm(med)}
-                      className="min-h-[36px] px-3 text-xs"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>{locale === 'ar' ? 'تعديل الجرعة' : 'Edit Dose'}</span>
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      onClick={() => openTaperBuilder(med)}
-                      className="min-h-[36px] px-3 text-xs border-[var(--warm)]/50 text-[var(--warm)]"
-                    >
-                      <TrendingDown className="w-3.5 h-3.5" />
-                      <span>
-                        {isTapering
-                          ? locale === 'ar'
-                            ? 'تعديل التخفيف'
-                            : 'Edit Taper'
-                          : locale === 'ar'
-                          ? 'تخفيف أو إيقاف'
-                          : 'Taper / Remove'}
-                      </span>
-                    </Button>
-                    {isTapering && (
+                  {/* Doctor Action Buttons (Psychiatrist / prescriber only) */}
+                  {canPrescribe && (
+                    <div className="flex flex-wrap items-center gap-2">
                       <Button
-                        variant="ghost"
-                        onClick={async () => {
-                          await cancelMedicationTaper({
-                            subjectUid,
-                            doctorUid,
-                            medId: med.id,
-                            medName: med.name,
-                          });
-                          flash(
-                            locale === 'ar'
-                              ? `تم إلغاء التخفيف وإعادة ${med.name} لجرعته الأساسية.`
-                              : `Taper cancelled. ${med.name} returned to base dose.`
-                          );
-                          notifyEvent({ type: 'medication_plan_updated', subjectUid });
-      await onChanged();
-                        }}
-                        className="min-h-[36px] px-2.5 text-xs"
+                        variant="secondary"
+                        onClick={() => openEditForm(med)}
+                        className="min-h-[36px] px-3 text-xs"
                       >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>{locale === 'ar' ? 'إلغاء التخفيف' : 'Cancel Taper'}</span>
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>{locale === 'ar' ? 'تعديل الجرعة' : 'Edit Dose'}</span>
                       </Button>
-                    )}
-                  </div>
+                      <Button
+                        variant="secondary"
+                        onClick={() => openTaperBuilder(med)}
+                        className="min-h-[36px] px-3 text-xs border-[var(--warm)]/50 text-[var(--warm)]"
+                      >
+                        <TrendingDown className="w-3.5 h-3.5" />
+                        <span>
+                          {isTapering
+                            ? locale === 'ar'
+                              ? 'تعديل التخفيف'
+                              : 'Edit Taper'
+                            : locale === 'ar'
+                            ? 'تخفيف أو إيقاف'
+                            : 'Taper / Remove'}
+                        </span>
+                      </Button>
+                      {isTapering && (
+                        <Button
+                          variant="ghost"
+                          onClick={async () => {
+                            await cancelMedicationTaper({
+                              subjectUid,
+                              doctorUid,
+                              medId: med.id,
+                              medName: med.name,
+                            });
+                            flash(
+                              locale === 'ar'
+                                ? `تم إلغاء التخفيف وإعادة ${med.name} لجرعته الأساسية.`
+                                : `Taper cancelled. ${med.name} returned to base dose.`
+                            );
+                            notifyEvent({ type: 'medication_plan_updated', subjectUid });
+                            await onChanged();
+                          }}
+                          className="min-h-[36px] px-2.5 text-xs"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>{locale === 'ar' ? 'إلغاء التخفيف' : 'Cancel Taper'}</span>
+                        </Button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Active Taper Timeline */}

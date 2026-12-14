@@ -102,6 +102,8 @@ export interface LinkPermissions {
   viewReportContentBySubject: boolean;
 }
 
+export type DoctorRole = 'psychiatrist' | 'psychologist' | 'cbt_therapist' | 'therapist';
+
 export interface CareLink {
   id: string; // `${subjectUid}_${memberUid}_${type}`
   subjectUid: string;
@@ -110,6 +112,8 @@ export interface CareLink {
   memberName: string;
   type: 'doctor' | 'relative';
   relation: string;
+  doctorRole?: DoctorRole;
+  canPrescribe?: boolean;
   permissions: LinkPermissions;
   status: 'pending' | 'active' | 'revoked' | 'suspended';
   consentVersion: number;
@@ -125,6 +129,8 @@ export interface CareInvite {
   creatorRole: 'subject' | 'doctor';
   targetType: 'doctor' | 'relative' | 'patient';
   relation: string;
+  doctorRole?: DoctorRole;
+  canPrescribe?: boolean;
   permissions: LinkPermissions;
   status: 'open' | 'accepted' | 'confirmed' | 'revoked';
   acceptedByUid?: string;
@@ -158,6 +164,8 @@ export interface SubjectRecord {
   missedStreak?: number;
   isSyntheticDemo?: boolean;
   demoOwnerUid?: string;
+  /** UID of the single active doctor allowed to prescribe/update medications (psychiatrist). */
+  prescribingDoctorUid?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -380,6 +388,7 @@ export interface PlatformConfig {
   mentalHealthHotline: string;
   consentVersion: number;
   trialDays?: number; // Admin-configured free trial period in days (0..90, default 14)
+  doctorCommissionPct?: number; // Admin-configured doctor commission % (0..90, default 20)
   updatedAt?: unknown;
   updatedBy?: string;
 }
@@ -451,6 +460,9 @@ export interface PaymentRecord {
   planId: string;
   planName: string;
   durationMonths: number;
+  baseAmount?: number;
+  surchargeAmount?: number;
+  doctorCount?: number;
   amount: number;
   currency: CurrencyCode;
   method: PaymentMethod;
@@ -461,6 +473,62 @@ export interface PaymentRecord {
   paidAt?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export type DoctorNoteCategory = 'general' | 'medication' | 'therapy' | 'risk' | 'followup';
+
+export interface DoctorNote {
+  id: string;
+  subjectUid: string;
+  authorUid: string;
+  authorName: string;
+  authorRole: DoctorRole;
+  category: DoctorNoteCategory;
+  text: string;
+  createdAt?: unknown;
+}
+
+export type DoctorCommissionStatus = 'held' | 'settled' | 'reversed';
+export type DoctorSettlementMethod = 'bank_transfer' | 'instapay' | 'cash' | 'other';
+
+export interface DoctorCommission {
+  id: string;
+  doctorUid: string;
+  doctorName: string;
+  doctorRole: DoctorRole;
+  patientUid: string;
+  patientName: string;
+  paymentId: string;
+  planName: string;
+  durationMonths: number;
+  baseAmount: number;
+  surchargeAmount: number;
+  paymentAmount: number;
+  allocatedAmount: number;
+  commissionRatePct: number;
+  commissionAmount: number;
+  currency: CurrencyCode;
+  status: DoctorCommissionStatus;
+  settlementId?: string;
+  settledAt?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface DoctorSettlement {
+  id: string;
+  doctorUid: string;
+  doctorName: string;
+  amount: number;
+  currency: CurrencyCode;
+  commissionCount: number;
+  commissionIds: string[];
+  method: DoctorSettlementMethod;
+  referenceCode?: string;
+  note?: string;
+  settledBy: string;
+  settledAt: string;
+  createdAt?: unknown;
 }
 
 export type MedicationForm = 'tablet' | 'capsule' | 'liquid' | 'drops' | 'injection' | 'other';

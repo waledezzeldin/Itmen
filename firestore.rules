@@ -88,6 +88,31 @@ service cloud.firestore {
         get(/databases/$(database)/documents/subjects/$(subjectUid)).data.demoOwnerUid == request.auth.uid;
     }
 
+    // Only the patient's single assigned Psychiatrist (or a legacy doctor link without
+    // role metadata and no conflicting prescribingDoctorUid) may modify medications.
+    function isPrescribingDoctor(subjectUid) {
+      return isDemoDoctorOwner(subjectUid) || (
+        hasActiveDoctorLink(subjectUid) &&
+        (
+          (
+            !('doctorRole' in get(/databases/$(database)/documents/links/$(subjectUid + '_' + request.auth.uid + '_doctor')).data) &&
+            get(/databases/$(database)/documents/links/$(subjectUid + '_' + request.auth.uid + '_doctor')).data.get('canPrescribe', true) == true
+          ) || (
+            get(/databases/$(database)/documents/links/$(subjectUid + '_' + request.auth.uid + '_doctor')).data.get('doctorRole', '') == 'psychiatrist' &&
+            get(/databases/$(database)/documents/links/$(subjectUid + '_' + request.auth.uid + '_doctor')).data.get('canPrescribe', false) == true
+          )
+        ) &&
+        (
+          !('prescribingDoctorUid' in get(/databases/$(database)/documents/subjects/$(subjectUid)).data) ||
+          get(/databases/$(database)/documents/subjects/$(subjectUid)).data.prescribingDoctorUid == request.auth.uid
+        )
+      );
+    }
+
+    function isValidDoctorRoleValue(role) {
+      return role in ['psychiatrist', 'psychologist', 'cbt_therapist', 'therapist'];
+    }
+
     // ─── Validation Blueprints ──────────────────────────────────────────────
     function isValidNotificationPrefs(prefs) {
       return prefs is map &&
@@ -166,7 +191,7 @@ service cloud.firestore {
 
     function isValidLink(data) {
       return data.keys().hasAll(['id', 'subjectUid', 'memberUid', 'subjectName', 'memberName', 'type', 'relation', 'permissions', 'status', 'consentVersion', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'subjectUid', 'memberUid', 'subjectName', 'memberName', 'type', 'relation', 'permissions', 'status', 'consentVersion', 'inviteCode', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'subjectUid', 'memberUid', 'subjectName', 'memberName', 'type', 'relation', 'doctorRole', 'canPrescribe', 'permissions', 'status', 'consentVersion', 'inviteCode', 'createdAt', 'updatedAt']) &&
         isValidLongId(data.id) &&
         isValidId(data.subjectUid) &&
         isValidId(data.memberUid) &&
@@ -175,6 +200,9 @@ service cloud.firestore {
         data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80 &&
         data.type in ['doctor', 'relative'] &&
         data.relation is string && data.relation.size() >= 1 && data.relation.size() <= 40 &&
+        (!('doctorRole' in data) || isValidDoctorRoleValue(data.doctorRole)) &&
+        (!('canPrescribe' in data) || data.canPrescribe is bool) &&
+        (!('canPrescribe' in data) || data.canPrescribe == false || data.get('doctorRole', 'psychiatrist') == 'psychiatrist') &&
         data.permissions is map &&
         data.permissions.keys().hasAll(['receiveAlerts', 'submitReports', 'viewReportContentBySubject']) &&
         data.permissions.keys().hasOnly(['receiveAlerts', 'submitReports', 'viewReportContentBySubject']) &&
@@ -190,7 +218,7 @@ service cloud.firestore {
 
     function isValidInvite(data) {
       return data.keys().hasAll(['code', 'creatorUid', 'creatorName', 'creatorRole', 'targetType', 'relation', 'permissions', 'status', 'expiresAt', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['code', 'creatorUid', 'creatorName', 'creatorRole', 'targetType', 'relation', 'permissions', 'status', 'acceptedByUid', 'acceptedByName', 'expiresAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'creatorUid', 'creatorName', 'creatorRole', 'targetType', 'relation', 'doctorRole', 'canPrescribe', 'permissions', 'status', 'acceptedByUid', 'acceptedByName', 'expiresAt', 'createdAt', 'updatedAt']) &&
         isValidId(data.code) &&
         data.code.size() >= 6 && data.code.size() <= 16 &&
         isValidId(data.creatorUid) &&
@@ -198,6 +226,9 @@ service cloud.firestore {
         data.creatorRole in ['subject', 'doctor'] &&
         data.targetType in ['doctor', 'relative', 'patient'] &&
         data.relation is string && data.relation.size() >= 1 && data.relation.size() <= 40 &&
+        (!('doctorRole' in data) || isValidDoctorRoleValue(data.doctorRole)) &&
+        (!('canPrescribe' in data) || data.canPrescribe is bool) &&
+        (!('canPrescribe' in data) || data.canPrescribe == false || data.get('doctorRole', 'psychiatrist') == 'psychiatrist') &&
         data.permissions is map &&
         data.permissions.keys().hasAll(['receiveAlerts', 'submitReports', 'viewReportContentBySubject']) &&
         data.permissions.keys().hasOnly(['receiveAlerts', 'submitReports', 'viewReportContentBySubject']) &&
@@ -211,7 +242,7 @@ service cloud.firestore {
 
     function isValidSubject(data) {
       return data.keys().hasAll(['uid', 'displayName', 'country', 'dialect', 'protocolIds', 'consent', 'currentRiskLevel', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'country', 'dialect', 'protocolIds', 'consent', 'currentRiskLevel', 'nextAppointmentAt', 'lastCheckinDate', 'lastMood', 'lastSleep', 'missedStreak', 'isSyntheticDemo', 'demoOwnerUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'country', 'dialect', 'protocolIds', 'consent', 'currentRiskLevel', 'nextAppointmentAt', 'lastCheckinDate', 'lastMood', 'lastSleep', 'missedStreak', 'isSyntheticDemo', 'demoOwnerUid', 'prescribingDoctorUid', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         data.country in ['EG', 'AE', 'SA'] &&
@@ -234,6 +265,7 @@ service cloud.firestore {
         (!('missedStreak' in data) || (data.missedStreak is int && data.missedStreak >= 0 && data.missedStreak <= 365)) &&
         (!('isSyntheticDemo' in data) || data.isSyntheticDemo is bool) &&
         (!('demoOwnerUid' in data) || isValidId(data.demoOwnerUid)) &&
+        (!('prescribingDoctorUid' in data) || isValidId(data.prescribingDoctorUid)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -368,13 +400,14 @@ service cloud.firestore {
 
     function isValidPlatformConfig(data) {
       return data.keys().hasAll(['country', 'emergencyAmbulance', 'emergencyPolice', 'mentalHealthHotline', 'consentVersion', 'updatedAt']) &&
-        data.keys().hasOnly(['country', 'emergencyAmbulance', 'emergencyPolice', 'mentalHealthHotline', 'consentVersion', 'trialDays', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly(['country', 'emergencyAmbulance', 'emergencyPolice', 'mentalHealthHotline', 'consentVersion', 'trialDays', 'doctorCommissionPct', 'updatedAt', 'updatedBy']) &&
         data.country in ['EG', 'AE', 'SA'] &&
         data.emergencyAmbulance is string && data.emergencyAmbulance.size() >= 2 && data.emergencyAmbulance.size() <= 20 &&
         data.emergencyPolice is string && data.emergencyPolice.size() >= 2 && data.emergencyPolice.size() <= 20 &&
         data.mentalHealthHotline is string && data.mentalHealthHotline.size() >= 2 && data.mentalHealthHotline.size() <= 30 &&
         data.consentVersion is int && data.consentVersion >= 1 && data.consentVersion <= 100 &&
         (!('trialDays' in data) || (data.trialDays is int && data.trialDays >= 0 && data.trialDays <= 90)) &&
+        (!('doctorCommissionPct' in data) || (data.doctorCommissionPct is number && data.doctorCommissionPct >= 0 && data.doctorCommissionPct <= 90)) &&
         data.updatedAt is timestamp &&
         (!('updatedBy' in data) || isValidId(data.updatedBy));
     }
@@ -441,13 +474,16 @@ service cloud.firestore {
 
     function isValidPaymentRecord(data) {
       return data.keys().hasAll(['id', 'patientUid', 'patientName', 'planId', 'planName', 'durationMonths', 'amount', 'currency', 'method', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'patientUid', 'patientName', 'planId', 'planName', 'durationMonths', 'amount', 'currency', 'method', 'referenceCode', 'status', 'reviewedBy', 'note', 'paidAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'patientUid', 'patientName', 'planId', 'planName', 'durationMonths', 'baseAmount', 'surchargeAmount', 'doctorCount', 'amount', 'currency', 'method', 'referenceCode', 'status', 'reviewedBy', 'note', 'paidAt', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
         isValidId(data.patientUid) &&
         data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 80 &&
         isValidId(data.planId) &&
         data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 100 &&
         data.durationMonths is int && data.durationMonths >= 1 && data.durationMonths <= 60 &&
+        (!('baseAmount' in data) || (data.baseAmount is number && data.baseAmount >= 0 && data.baseAmount <= 1000000)) &&
+        (!('surchargeAmount' in data) || (data.surchargeAmount is number && data.surchargeAmount >= 0 && data.surchargeAmount <= 1000000)) &&
+        (!('doctorCount' in data) || (data.doctorCount is int && data.doctorCount >= 1 && data.doctorCount <= 10)) &&
         data.amount is number && data.amount >= 0 && data.amount <= 1000000 &&
         data.currency in ['EGP', 'AED', 'SAR', 'USD'] &&
         data.method in ['bank_transfer', 'instapay', 'card', 'cash', 'admin_manual'] &&
@@ -458,6 +494,63 @@ service cloud.firestore {
         (!('paidAt' in data) || (data.paidAt is string && data.paidAt.size() <= 40)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidDoctorNote(data) {
+      return data.keys().hasAll(['id', 'subjectUid', 'authorUid', 'authorName', 'authorRole', 'category', 'text', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'subjectUid', 'authorUid', 'authorName', 'authorRole', 'category', 'text', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.subjectUid) &&
+        isValidId(data.authorUid) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        isValidDoctorRoleValue(data.authorRole) &&
+        data.category in ['general', 'medication', 'therapy', 'risk', 'followup'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDoctorCommission(data) {
+      return data.keys().hasAll(['id', 'doctorUid', 'doctorName', 'doctorRole', 'patientUid', 'patientName', 'paymentId', 'planName', 'durationMonths', 'baseAmount', 'surchargeAmount', 'paymentAmount', 'allocatedAmount', 'commissionRatePct', 'commissionAmount', 'currency', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'doctorUid', 'doctorName', 'doctorRole', 'patientUid', 'patientName', 'paymentId', 'planName', 'durationMonths', 'baseAmount', 'surchargeAmount', 'paymentAmount', 'allocatedAmount', 'commissionRatePct', 'commissionAmount', 'currency', 'status', 'settlementId', 'settledAt', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.doctorUid) &&
+        data.doctorName is string && data.doctorName.size() >= 1 && data.doctorName.size() <= 80 &&
+        isValidDoctorRoleValue(data.doctorRole) &&
+        isValidId(data.patientUid) &&
+        data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 80 &&
+        isValidId(data.paymentId) &&
+        data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 100 &&
+        data.durationMonths is int && data.durationMonths >= 1 && data.durationMonths <= 60 &&
+        data.baseAmount is number && data.baseAmount >= 0 && data.baseAmount <= 1000000 &&
+        data.surchargeAmount is number && data.surchargeAmount >= 0 && data.surchargeAmount <= 1000000 &&
+        data.paymentAmount is number && data.paymentAmount >= 0 && data.paymentAmount <= 1000000 &&
+        data.allocatedAmount is number && data.allocatedAmount >= 0 && data.allocatedAmount <= 1000000 &&
+        data.commissionRatePct is number && data.commissionRatePct >= 0 && data.commissionRatePct <= 90 &&
+        data.commissionAmount is number && data.commissionAmount >= 0 && data.commissionAmount <= 1000000 &&
+        data.currency in ['EGP', 'AED', 'SAR', 'USD'] &&
+        data.status in ['held', 'settled', 'reversed'] &&
+        (!('settlementId' in data) || isValidId(data.settlementId)) &&
+        (!('settledAt' in data) || (data.settledAt is string && data.settledAt.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDoctorSettlement(data) {
+      return data.keys().hasAll(['id', 'doctorUid', 'doctorName', 'amount', 'currency', 'commissionCount', 'commissionIds', 'method', 'settledBy', 'settledAt', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'doctorUid', 'doctorName', 'amount', 'currency', 'commissionCount', 'commissionIds', 'method', 'referenceCode', 'note', 'settledBy', 'settledAt', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.doctorUid) &&
+        data.doctorName is string && data.doctorName.size() >= 1 && data.doctorName.size() <= 80 &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
+        data.currency in ['EGP', 'AED', 'SAR', 'USD'] &&
+        data.commissionCount is int && data.commissionCount >= 1 && data.commissionCount <= 200 &&
+        data.commissionIds is list && data.commissionIds.size() >= 1 && data.commissionIds.size() <= 200 &&
+        data.method in ['bank_transfer', 'instapay', 'cash', 'other'] &&
+        (!('referenceCode' in data) || (data.referenceCode is string && data.referenceCode.size() <= 80)) &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 300)) &&
+        isValidId(data.settledBy) &&
+        data.settledAt is string && data.settledAt.size() >= 10 && data.settledAt.size() <= 40 &&
+        data.createdAt is timestamp;
     }
 
     function isValidAdminMember(data) {
@@ -750,9 +843,9 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         existing().status != 'revoked' && (
-          // Action: Subject confirms or updates permissions or revokes
+          // Action: Subject confirms or updates permissions/doctorRole or revokes
           (existing().subjectUid == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'permissions', 'consentVersion', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'permissions', 'consentVersion', 'doctorRole', 'canPrescribe', 'relation', 'updatedAt'])) ||
           // Action: Member revokes link
           (existing().memberUid == request.auth.uid && incoming().status == 'revoked' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
@@ -780,7 +873,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           (isOwner(subjectUid) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'country', 'dialect', 'consent', 'currentRiskLevel', 'lastCheckinDate', 'lastMood', 'lastSleep', 'missedStreak', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'country', 'dialect', 'consent', 'currentRiskLevel', 'lastCheckinDate', 'lastMood', 'lastSleep', 'missedStreak', 'prescribingDoctorUid', 'updatedAt'])) ||
           (isDemoDoctorOwner(subjectUid) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['protocolIds', 'nextAppointmentAt', 'currentRiskLevel', 'lastCheckinDate', 'lastMood', 'lastSleep', 'missedStreak', 'updatedAt'])) ||
           (hasActiveDoctorLink(subjectUid) &&
@@ -894,16 +987,32 @@ service cloud.firestore {
         allow delete: if isValidId(summaryId) && isDemoDoctorOwner(subjectUid);
       }
 
+      match /doctorNotes/{noteId} {
+        allow get: if isValidId(noteId) && (isDemoDoctorOwner(subjectUid) || hasActiveDoctorLink(subjectUid));
+        allow list: if isDemoDoctorOwner(subjectUid) || hasActiveDoctorLink(subjectUid);
+        allow create: if isValidId(noteId) && isValidDoctorNote(incoming()) &&
+          incoming().id == noteId &&
+          incoming().subjectUid == subjectUid &&
+          incoming().authorUid == request.auth.uid &&
+          (isDemoDoctorOwner(subjectUid) || hasActiveDoctorLink(subjectUid)) &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(noteId) && (
+          isDemoDoctorOwner(subjectUid) ||
+          (hasActiveDoctorLink(subjectUid) && existing().authorUid == request.auth.uid)
+        );
+      }
+
       match /medications/{medId} {
         allow get: if isValidId(medId) && (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid) || hasActiveDoctorLink(subjectUid));
         allow list: if isOwner(subjectUid) || isDemoDoctorOwner(subjectUid) || hasActiveDoctorLink(subjectUid);
         allow create: if isValidId(medId) && isValidMedication(incoming()) &&
           incoming().id == medId &&
-          (isDemoDoctorOwner(subjectUid) || (hasActiveDoctorLink(subjectUid) && incoming().prescribedByUid == request.auth.uid)) &&
+          (isDemoDoctorOwner(subjectUid) || (isPrescribingDoctor(subjectUid) && incoming().prescribedByUid == request.auth.uid)) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
         allow update: if isValidId(medId) && isValidMedication(incoming()) &&
-          (isDemoDoctorOwner(subjectUid) || hasActiveDoctorLink(subjectUid)) &&
+          isPrescribingDoctor(subjectUid) &&
           incoming().id == existing().id &&
           incoming().prescribedByUid == existing().prescribedByUid &&
           incoming().createdAt == existing().createdAt &&
@@ -965,7 +1074,7 @@ service cloud.firestore {
       allow update: if isValidId(country) && isAdmin() && isValidPlatformConfig(incoming()) &&
         incoming().country == existing().country &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['emergencyAmbulance', 'emergencyPolice', 'mentalHealthHotline', 'consentVersion', 'trialDays', 'updatedAt', 'updatedBy']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['emergencyAmbulance', 'emergencyPolice', 'mentalHealthHotline', 'consentVersion', 'trialDays', 'doctorCommissionPct', 'updatedAt', 'updatedBy']);
       allow delete: if false;
     }
 
@@ -1033,7 +1142,13 @@ service cloud.firestore {
             !('paidAt' in incoming()) &&
             exists(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)) &&
             get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.isActive == true &&
-            incoming().amount == get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount &&
+            incoming().get('doctorCount', 1) is int &&
+            incoming().get('doctorCount', 1) >= 1 &&
+            incoming().get('doctorCount', 1) <= 10 &&
+            (!('baseAmount' in incoming()) || incoming().baseAmount == get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount) &&
+            (!('surchargeAmount' in incoming()) || incoming().surchargeAmount == math.round(get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount * (incoming().get('doctorCount', 1) - 1) * 0.5)) &&
+            incoming().amount == get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount +
+              math.round(get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount * (incoming().get('doctorCount', 1) - 1) * 0.5) &&
             incoming().durationMonths == get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.durationMonths &&
             incoming().currency == get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.currency
           )
@@ -1044,6 +1159,32 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time;
       allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    match /doctorCommissions/{commissionId} {
+      allow get: if isValidId(commissionId) && (isAdmin() || (isVerifiedUser() && existing().doctorUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.doctorUid == request.auth.uid);
+      allow create: if isValidId(commissionId) && isAdmin() && isValidDoctorCommission(incoming()) &&
+        incoming().id == commissionId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(commissionId) && isAdmin() && isValidDoctorCommission(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().doctorUid == existing().doctorUid &&
+        incoming().paymentId == existing().paymentId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(commissionId) && isAdmin();
+    }
+
+    match /doctorSettlements/{settlementId} {
+      allow get: if isValidId(settlementId) && (isAdmin() || (isVerifiedUser() && existing().doctorUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.doctorUid == request.auth.uid);
+      allow create: if isValidId(settlementId) && isAdmin() && isValidDoctorSettlement(incoming()) &&
+        incoming().id == settlementId &&
+        incoming().settledBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

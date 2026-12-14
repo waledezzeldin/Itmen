@@ -11,6 +11,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertTriangle,
+  Banknote,
   Calendar,
   Check,
   CheckCircle2,
@@ -23,6 +24,7 @@ import {
   Search,
   Sparkles,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import { t } from '../shared/i18n';
 import {
@@ -32,7 +34,10 @@ import {
   ClinicalAlert,
   DailyCheckin,
   DailyMedicationLog,
+  DoctorCommission,
+  DoctorNote,
   DoctorProfile,
+  DoctorSettlement,
   Locale,
   Medication,
   PreVisitSummary,
@@ -43,6 +48,11 @@ import {
   SubjectRecord,
   UserProfile,
 } from '../shared/types';
+import {
+  canLinkPrescribe,
+  getDoctorRoleLabel,
+  resolveDoctorRole,
+} from '../shared/careTeam';
 import {
   formatDose,
   localDateId,
@@ -58,6 +68,9 @@ import {
   listAlertsForSubject,
   listChatMessages,
   listCheckins,
+  listDoctorCommissionsForDoctor,
+  listDoctorNotes,
+  listDoctorSettlementsForDoctor,
   listMedicationLogs,
   listQuestionnaires,
   listMedications,
@@ -82,6 +95,8 @@ import { isModuleSelectable, MODULE_CATALOGUE } from '../shared/questionBank';
 import { acknowledgeNotificationsForAlert, notifyEvent } from '../lib/notifications';
 import { generatePreVisitSummary } from '../lib/agentClient';
 import { DoctorMedicationsPanel } from '../components/DoctorMedicationsPanel';
+import { DoctorTeamNotesPanel } from '../components/DoctorTeamNotesPanel';
+import { DoctorEarningsPanel } from '../components/DoctorEarningsPanel';
 import { BackIcon, Button, Card, RiskBadge } from '../components/ui';
 
 interface PatientRow {
@@ -113,6 +128,11 @@ export function DoctorPortal({
   const [regSaving, setRegSaving] = useState(false);
 
   // Triage List (D1)
+  const [portalSection, setPortalSection] = useState<'patients' | 'earnings'>('patients');
+  const [commissions, setCommissions] = useState<DoctorCommission[]>([]);
+  const [settlements, setSettlements] = useState<DoctorSettlement[]>([]);
+  const [loadingEarnings, setLoadingEarnings] = useState(false);
+  const [earningsLoaded, setEarningsLoaded] = useState(false);
   const [rows, setRows] = useState<PatientRow[]>([]);
   const [loadingRows, setLoadingRows] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -121,13 +141,14 @@ export function DoctorPortal({
 
   // Selected Patient Detail (D2 / D3 / D4)
   const [activeRow, setActiveRow] = useState<PatientRow | null>(null);
-  const [viewTab, setViewTab] = useState<'record' | 'meds' | 'summary' | 'manage'>('record');
+  const [viewTab, setViewTab] = useState<'record' | 'meds' | 'notes' | 'summary' | 'manage'>('record');
   const [checkins, setCheckins] = useState<DailyCheckin[]>([]);
   const [alerts, setAlerts] = useState<ClinicalAlert[]>([]);
   const [relReports, setRelReports] = useState<RelativeReport[]>([]);
   const [summaries, setSummaries] = useState<PreVisitSummary[]>([]);
   const [medications, setMedications] = useState<Medication[]>([]);
   const [medicationLogs, setMedicationLogs] = useState<DailyMedicationLog[]>([]);
+  const [doctorNotes, setDoctorNotes] = useState<DoctorNote[]>([]);
   const [questionnaires, setQuestionnaires] = useState<QuestionnaireResult[]>([]);
   const [chatMsgs, setChatMsgs] = useState<ChatMessage[]>([]);
   const [showFullChat, setShowFullChat] = useState(false);
@@ -195,6 +216,27 @@ export function DoctorPortal({
     };
   }, [profile.uid, linksSignature]);
 
+  const loadEarnings = async () => {
+    setLoadingEarnings(true);
+    try {
+      const [comms, stls] = await Promise.all([
+        listDoctorCommissionsForDoctor(profile.uid).catch(() => []),
+        listDoctorSettlementsForDoctor(profile.uid).catch(() => []),
+      ]);
+      setCommissions(comms);
+      setSettlements(stls);
+      setEarningsLoaded(true);
+    } finally {
+      setLoadingEarnings(false);
+    }
+  };
+
+  useEffect(() => {
+    if (portalSection === 'earnings' && !earningsLoaded) {
+      loadEarnings();
+    }
+  }, [portalSection, earningsLoaded, profile.uid]);
+
   const openPatientRecord = async (row: PatientRow) => {
     setActiveRow(row);
     setViewTab('record');
@@ -206,7 +248,7 @@ export function DoctorPortal({
       action: 'doctor_open_record',
       subjectUid: row.subject.uid,
     }).catch(() => {});
-    const [chk, alr, rep, sum, meds, mLogs, qs] = await Promise.all([
+    const [chk, alr, rep, sum, meds, mLogs, qs, notes] = await Promise.all([
       listCheckins(row.subject.uid, 30).catch(() => []),
       listAlertsForSubject(row.subject.uid, false).catch(() => []),
       listRelativeReports(row.subject.uid).catch(() => []),
@@ -214,6 +256,7 @@ export function DoctorPortal({
       listMedications(row.subject.uid).catch(() => []),
       listMedicationLogs(row.subject.uid, 30).catch(() => []),
       listQuestionnaires(row.subject.uid, 30).catch(() => [] as QuestionnaireResult[]),
+      listDoctorNotes(row.subject.uid).catch(() => [] as DoctorNote[]),
     ]);
     setQuestionnaires(qs ?? []);
     setCheckins(chk);
@@ -222,12 +265,18 @@ export function DoctorPortal({
     setSummaries(sum);
     setMedications(meds);
     setMedicationLogs(mLogs);
+    setDoctorNotes(notes);
     if (row.subject.consent.shareChatWithDoctor) {
       const msgs = await listChatMessages(row.subject.uid, 30).catch(() => []);
       setChatMsgs(msgs);
     } else {
       setChatMsgs([]);
     }
+  };
+
+  const reloadActiveDoctorNotes = async (subjectUid: string) => {
+    const notes = await listDoctorNotes(subjectUid).catch(() => [] as DoctorNote[]);
+    setDoctorNotes(notes);
   };
 
   const reloadActiveMedications = async (subjectUid: string) => {
@@ -374,9 +423,12 @@ export function DoctorPortal({
               <BackIcon locale={locale} />
             </button>
             <div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-2xl font-bold">{subj.displayName}</h1>
                 <RiskBadge level={subj.currentRiskLevel} locale={locale} />
+                <span className="text-xs font-medium px-2.5 py-0.5 rounded-[8px] bg-[var(--primary-soft)] text-[var(--primary)]">
+                  {getDoctorRoleLabel(resolveDoctorRole(activeRow.link), locale)}
+                </span>
               </div>
               <div className="text-xs text-[var(--mute)] mt-1 flex items-center gap-2">
                 <span>{subj.country}</span>
@@ -404,6 +456,13 @@ export function DoctorPortal({
                   locale === 'ar'
                     ? `الأدوية (${medications.filter((m) => m.status !== 'stopped').length})`
                     : `Medications (${medications.filter((m) => m.status !== 'stopped').length})`,
+              },
+              {
+                id: 'notes' as const,
+                label:
+                  locale === 'ar'
+                    ? `ملاحظات الأطباء (${doctorNotes.length})`
+                    : `Team Notes (${doctorNotes.length})`,
               },
               { id: 'summary' as const, label: locale === 'ar' ? 'ملخص ما قبل الجلسة' : 'Pre-Visit Summary' },
               { id: 'manage' as const, label: locale === 'ar' ? 'التنبيهات والبروتوكول' : 'Alerts & Protocol' },
@@ -627,7 +686,26 @@ export function DoctorPortal({
             doctorName={profile.displayName}
             medications={medications}
             medicationLogs={medicationLogs}
+            canPrescribe={
+              subj.isSyntheticDemo === true && subj.demoOwnerUid === profile.uid
+                ? true
+                : canLinkPrescribe(activeRow.link, subj)
+            }
+            doctorRoleLabel={getDoctorRoleLabel(resolveDoctorRole(activeRow.link), locale)}
             onChanged={() => reloadActiveMedications(subj.uid)}
+          />
+        )}
+
+        {/* D2c Private Inter-Doctor Care-Team Notes */}
+        {viewTab === 'notes' && (
+          <DoctorTeamNotesPanel
+            locale={locale}
+            subjectUid={subj.uid}
+            doctorUid={profile.uid}
+            doctorName={profile.displayName}
+            doctorRole={resolveDoctorRole(activeRow.link)}
+            notes={doctorNotes}
+            onChanged={() => reloadActiveDoctorNotes(subj.uid)}
           />
         )}
 
@@ -1098,6 +1176,49 @@ export function DoctorPortal({
         </div>
       </div>
 
+      {/* Portal Section Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)]">
+          {[
+            { id: 'patients' as const, label: locale === 'ar' ? 'المرضى' : 'Patients', icon: Users },
+            { id: 'earnings' as const, label: locale === 'ar' ? 'الأرباح والعمولات' : 'Earnings & Settlements', icon: Banknote },
+          ].map((sec) => {
+            const Icon = sec.icon;
+            return (
+              <button
+                key={sec.id}
+                type="button"
+                onClick={() => setPortalSection(sec.id)}
+                className={`px-4 py-2 rounded-[8px] text-sm font-medium cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+                  portalSection === sec.id
+                    ? 'bg-[var(--primary)] text-white'
+                    : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                }`}
+              >
+                <Icon className="w-4 h-4" strokeWidth={1.75} />
+                <span>{sec.label}</span>
+              </button>
+            );
+          })}
+        </div>
+        {portalSection === 'earnings' && (
+          <Button variant="ghost" onClick={loadEarnings} className="text-xs">
+            <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>{locale === 'ar' ? 'تحديث' : 'Refresh'}</span>
+          </Button>
+        )}
+      </div>
+
+      {portalSection === 'earnings' ? (
+        <DoctorEarningsPanel
+          locale={locale}
+          commissions={commissions}
+          settlements={settlements}
+          loading={loadingEarnings}
+        />
+      ) : (
+        <>
+
       {redeemSuccessMsg && (
         <Card className="border-[var(--safe)]/40 bg-[var(--safe-soft)]/30 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-sm text-[var(--safe)] font-medium">
@@ -1305,6 +1426,7 @@ export function DoctorPortal({
               <thead>
                 <tr className="border-b border-[var(--line)] bg-[var(--bg)]/60 text-xs text-[var(--mute)]">
                   <th className="py-3 px-4 text-start font-medium">{locale === 'ar' ? 'الاسم' : 'Patient'}</th>
+                  <th className="py-3 px-4 text-start font-medium">{locale === 'ar' ? 'دورك' : 'Your Role'}</th>
                   <th className="py-3 px-4 text-start font-medium">{locale === 'ar' ? 'المستوى' : 'Risk'}</th>
                   <th className="py-3 px-4 text-start font-medium">{locale === 'ar' ? 'آخر مزاج' : 'Mood'}</th>
                   <th className="py-3 px-4 text-start font-medium">{locale === 'ar' ? 'النوم' : 'Sleep'}</th>
@@ -1320,6 +1442,9 @@ export function DoctorPortal({
                     className="hover:bg-[var(--primary-soft)]/35 cursor-pointer transition-colors"
                   >
                     <td className="py-3.5 px-4 font-semibold">{row.subject.displayName}</td>
+                    <td className="py-3.5 px-4 text-xs text-[var(--primary)] font-medium whitespace-nowrap">
+                      {getDoctorRoleLabel(resolveDoctorRole(row.link), locale)}
+                    </td>
                     <td className="py-3.5 px-4">
                       <RiskBadge level={row.subject.currentRiskLevel} locale={locale} />
                     </td>
@@ -1341,6 +1466,8 @@ export function DoctorPortal({
             </table>
           </div>
         </Card>
+      )}
+        </>
       )}
     </div>
   );

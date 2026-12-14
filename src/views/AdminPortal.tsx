@@ -33,7 +33,9 @@ import {
   Clinic,
   CountryCode,
   CurrencyCode,
+  DoctorCommission,
   DoctorProfile,
+  DoctorSettlement,
   Locale,
   PatientSubscription,
   PaymentMethod,
@@ -56,6 +58,8 @@ import {
   listAllPaymentsForAdmin,
   listAuditLogs,
   listClinics,
+  listDoctorCommissionsForAdmin,
+  listDoctorSettlementsForAdmin,
   listPatientSubscriptionsForAdmin,
   listPlatformConfigs,
   listSubscriptionPlans,
@@ -69,9 +73,10 @@ import {
   verifyOrRejectDoctor,
 } from '../lib/repository';
 import { notifyEvent } from '../lib/notifications';
+import { AdminCommissionsPanel } from '../components/AdminCommissionsPanel';
 import { Button, Card } from '../components/ui';
 
-type AdminTab = 'business' | 'payments' | 'verify' | 'admins' | 'config' | 'audit';
+type AdminTab = 'business' | 'payments' | 'commissions' | 'verify' | 'admins' | 'config' | 'audit';
 type DirectoryRole = 'admin' | 'doctor' | 'patient' | 'relative';
 interface DirectoryEntry {
   name: string;
@@ -105,6 +110,12 @@ const AUDIT_ACTION_LABELS: Record<string, { ar: string; en: string }> = {
   admin_created_directly: { ar: 'إضافة مسؤول مباشرة', en: 'Added admin directly' },
   admin_invite_revoked: { ar: 'إلغاء دعوة مسؤول', en: 'Revoked admin invite' },
   admin_revoked: { ar: 'إيقاف صلاحية مسؤول', en: 'Revoked admin access' },
+  doctor_role_assigned: { ar: 'تعيين دور طبيب/معالج', en: 'Assigned doctor/therapist role' },
+  doctor_prescriber_changed: { ar: 'تغيير الطبيب النفسي المسؤول عن الأدوية', en: 'Changed prescribing psychiatrist' },
+  doctor_note_created: { ar: 'إضافة ملاحظة بين الأطباء', en: 'Added inter-doctor note' },
+  doctor_commission_created: { ar: 'تسجيل عمولة طبيب', en: 'Created doctor commission' },
+  doctor_settlement_created: { ar: 'تسوية مستحقات طبيب', en: 'Settled doctor payout' },
+  commission_rate_updated: { ar: 'تعديل نسبة عمولة الأطباء', en: 'Updated doctor commission rate' },
 };
 
 const ROLE_LABELS: Record<DirectoryRole, { ar: string; en: string }> = {
@@ -197,6 +208,8 @@ export function AdminPortal({
   const [subscriptions, setSubscriptions] = useState<PatientSubscription[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [doctorLinks, setDoctorLinks] = useState<CareLink[]>([]);
+  const [doctorCommissions, setDoctorCommissions] = useState<DoctorCommission[]>([]);
+  const [doctorSettlements, setDoctorSettlements] = useState<DoctorSettlement[]>([]);
   const [adminMembers, setAdminMembers] = useState<AdminMember[]>([]);
   const [adminInvites, setAdminInvites] = useState<AdminInvite[]>([]);
   const [loading, setLoading] = useState(true);
@@ -261,7 +274,7 @@ export function AdminPortal({
     }
     setLoading(true);
     try {
-      const [docs, clns, cfgs, aud, plns, subs, pays, dLinks, aMembers, aInvites] = await Promise.all([
+      const [docs, clns, cfgs, aud, plns, subs, pays, dLinks, aMembers, aInvites, dComms, dStls] = await Promise.all([
         listAllDoctorsForAdmin(),
         listClinics(),
         listPlatformConfigs(),
@@ -272,6 +285,8 @@ export function AdminPortal({
         listAllDoctorLinksForAdmin(),
         listAllAdminMembersForAdmin().catch(() => [] as AdminMember[]),
         listAdminInvitesForAdmin().catch(() => [] as AdminInvite[]),
+        listDoctorCommissionsForAdmin().catch(() => [] as DoctorCommission[]),
+        listDoctorSettlementsForAdmin().catch(() => [] as DoctorSettlement[]),
       ]);
       setDoctors(docs);
       setClinics(clns);
@@ -292,6 +307,8 @@ export function AdminPortal({
       setDoctorLinks(dLinks);
       setAdminMembers(aMembers);
       setAdminInvites(aInvites);
+      setDoctorCommissions(dComms);
+      setDoctorSettlements(dStls);
     } finally {
       setLoading(false);
     }
@@ -593,6 +610,11 @@ export function AdminPortal({
           {[
             { id: 'business' as const, label: locale === 'ar' ? 'الأعمال والعيادات' : 'Business & Clinics' },
             { id: 'payments' as const, label: t(locale, 'A2_paymentsTab'), badge: pendingPayments.length },
+            {
+              id: 'commissions' as const,
+              label: locale === 'ar' ? 'عمولات الأطباء' : 'Commissions',
+              badge: doctorCommissions.filter((c) => c.status === 'held').length,
+            },
             { id: 'verify' as const, label: t(locale, 'A2_verifyTab') },
             {
               id: 'admins' as const,
@@ -1181,7 +1203,11 @@ export function AdminPortal({
                     </p>
                   ) : (
                     <div className="divide-y divide-[var(--line)]">
-                      {pendingPayments.map((pay) => (
+                      {pendingPayments.map((pay) => {
+                        const liveDocCount = doctorLinks.filter(
+                          (l) => l.type === 'doctor' && l.status === 'active' && l.subjectUid === pay.patientUid
+                        ).length;
+                        return (
                         <div key={pay.id} className="py-3.5 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
@@ -1194,6 +1220,13 @@ export function AdminPortal({
                                 · {pay.method}
                                 {pay.referenceCode ? ` · ref: ${pay.referenceCode}` : ''}
                               </div>
+                              {(pay.doctorCount && pay.doctorCount > 1) || liveDocCount > 1 ? (
+                                <div className="text-[11px] text-[var(--primary)] font-medium mt-0.5">
+                                  {locale === 'ar'
+                                    ? `فريق رعاية: ${pay.doctorCount || liveDocCount} أطباء (المرتبطون حالياً: ${liveDocCount})${pay.surchargeAmount ? ` · زيادة إضافية +${pay.surchargeAmount} ${pay.currency}` : ''}`
+                                    : `Care team: ${pay.doctorCount || liveDocCount} doctors (currently active: ${liveDocCount})${pay.surchargeAmount ? ` · surcharge +${pay.surchargeAmount} ${pay.currency}` : ''}`}
+                                </div>
+                              ) : null}
                             </div>
                             <span className="font-code text-xs text-[var(--mute)]">{pay.patientUid.slice(0, 10)}</span>
                           </div>
@@ -1243,7 +1276,8 @@ export function AdminPortal({
                             </Button>
                           </div>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </Card>
@@ -2017,6 +2051,21 @@ export function AdminPortal({
                 </Card>
               ))}
             </div>
+          )}
+
+          {/* Doctor Commissions & Settlements */}
+          {tab === 'commissions' && (
+            <AdminCommissionsPanel
+              locale={locale}
+              adminUid={adminUid}
+              doctors={doctors}
+              doctorLinks={doctorLinks}
+              configs={configs}
+              commissions={doctorCommissions}
+              settlements={doctorSettlements}
+              onReload={loadAll}
+              onFlash={(msg) => setBusyMsg(msg)}
+            />
           )}
 
           {/* A2 Audit Log */}

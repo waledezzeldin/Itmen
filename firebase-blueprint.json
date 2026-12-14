@@ -85,6 +85,8 @@
         "memberName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "type": { "type": "string", "enum": ["doctor", "relative"] },
         "relation": { "type": "string", "maxLength": 40 },
+        "doctorRole": { "type": "string", "enum": ["psychiatrist", "psychologist", "cbt_therapist", "therapist"] },
+        "canPrescribe": { "type": "boolean" },
         "permissions": { "type": "object" },
         "status": { "type": "string", "enum": ["pending", "active", "revoked", "suspended"] },
         "consentVersion": { "type": "integer" },
@@ -105,6 +107,8 @@
         "creatorRole": { "type": "string", "enum": ["subject", "doctor"] },
         "targetType": { "type": "string", "enum": ["doctor", "relative", "patient"] },
         "relation": { "type": "string", "maxLength": 40 },
+        "doctorRole": { "type": "string", "enum": ["psychiatrist", "psychologist", "cbt_therapist", "therapist"] },
+        "canPrescribe": { "type": "boolean" },
         "permissions": { "type": "object" },
         "status": { "type": "string", "enum": ["open", "accepted", "confirmed", "revoked"] },
         "acceptedByUid": { "type": "string", "maxLength": 128 },
@@ -134,6 +138,7 @@
         "missedStreak": { "type": "integer" },
         "isSyntheticDemo": { "type": "boolean" },
         "demoOwnerUid": { "type": "string", "maxLength": 128 },
+        "prescribingDoctorUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -270,6 +275,7 @@
         "mentalHealthHotline": { "type": "string", "minLength": 2, "maxLength": 30 },
         "consentVersion": { "type": "integer" },
         "trialDays": { "type": "integer" },
+        "doctorCommissionPct": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "updatedBy": { "type": "string", "maxLength": 128 }
       },
@@ -358,6 +364,9 @@
         "planId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "planName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "durationMonths": { "type": "integer" },
+        "baseAmount": { "type": "number" },
+        "surchargeAmount": { "type": "number" },
+        "doctorCount": { "type": "integer" },
         "amount": { "type": "number" },
         "currency": { "type": "string", "enum": ["EGP", "AED", "SAR", "USD"] },
         "method": { "type": "string", "enum": ["bank_transfer", "instapay", "card", "cash", "admin_manual"] },
@@ -499,6 +508,72 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["endpoint", "keys", "createdAt"]
+    },
+    "DoctorNote": {
+      "title": "DoctorNote",
+      "description": "Private inter-doctor care-team notes visible only to active linked doctors on a patient",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorRole": { "type": "string", "enum": ["psychiatrist", "psychologist", "cbt_therapist", "therapist"] },
+        "category": { "type": "string", "enum": ["general", "medication", "therapy", "risk", "followup"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "subjectUid", "authorUid", "authorName", "authorRole", "category", "text", "createdAt"]
+    },
+    "DoctorCommission": {
+      "title": "DoctorCommission",
+      "description": "Doctor commission earnings ledger row created when a linked patient payment is confirmed paid",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "doctorRole": { "type": "string", "enum": ["psychiatrist", "psychologist", "cbt_therapist", "therapist"] },
+        "patientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "patientName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "paymentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "durationMonths": { "type": "integer" },
+        "baseAmount": { "type": "number" },
+        "surchargeAmount": { "type": "number" },
+        "paymentAmount": { "type": "number" },
+        "allocatedAmount": { "type": "number" },
+        "commissionRatePct": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["EGP", "AED", "SAR", "USD"] },
+        "status": { "type": "string", "enum": ["held", "settled", "reversed"] },
+        "settlementId": { "type": "string", "maxLength": 128 },
+        "settledAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "doctorUid", "doctorName", "doctorRole", "patientUid", "patientName", "paymentId", "planName", "durationMonths", "baseAmount", "surchargeAmount", "paymentAmount", "allocatedAmount", "commissionRatePct", "commissionAmount", "currency", "status", "createdAt", "updatedAt"]
+    },
+    "DoctorSettlement": {
+      "title": "DoctorSettlement",
+      "description": "Immutable payout settlement record when admin settles held doctor commissions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "doctorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["EGP", "AED", "SAR", "USD"] },
+        "commissionCount": { "type": "integer" },
+        "commissionIds": { "type": "array" },
+        "method": { "type": "string", "enum": ["bank_transfer", "instapay", "cash", "other"] },
+        "referenceCode": { "type": "string", "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 300 },
+        "settledBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "settledAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "doctorUid", "doctorName", "amount", "currency", "commissionCount", "commissionIds", "method", "settledBy", "settledAt", "createdAt"]
     }
   },
   "firestore": {
@@ -605,6 +680,18 @@
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },
       "description": "Server-created in-app notification inbox for all roles"
+    },
+    "/subjects/{subjectUid}/doctorNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/DoctorNote" },
+      "description": "Private inter-doctor care-team notes visible only to active linked doctors"
+    },
+    "/doctorCommissions/{commissionId}": {
+      "schema": { "$ref": "#/entities/DoctorCommission" },
+      "description": "Doctor commission earnings ledger (admin writes, owning doctor reads)"
+    },
+    "/doctorSettlements/{settlementId}": {
+      "schema": { "$ref": "#/entities/DoctorSettlement" },
+      "description": "Immutable doctor commission payout settlements (admin creates, owning doctor reads)"
     }
   }
 }

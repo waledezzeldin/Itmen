@@ -51,6 +51,7 @@ import {
   DailyCheckin,
   DailyMedicationLog,
   Dialect,
+  DoctorRole,
   LinkPermissions,
   Locale,
   Medication,
@@ -80,6 +81,13 @@ import {
   summarizeAllMedicationsAdherence,
 } from '../shared/medications';
 import {
+  calculateMultiDoctorPricing,
+  DOCTOR_ROLE_LABELS,
+  DOCTOR_ROLES,
+  getDoctorRoleLabel,
+  resolveDoctorRole,
+} from '../shared/careTeam';
+import {
   acceptInviteCode,
   addChatMessage,
   confirmLinkInvite,
@@ -92,6 +100,7 @@ import {
   listQuestionnaires,
   listMyPayments,
   listSubscriptionPlans,
+  reassignDoctorRole,
   revokeLink,
   saveDailyCheckin,
   saveQuestionnaireResult,
@@ -227,6 +236,8 @@ export function PatientPortal({
   // Circle & Invites state
   const [inviteTargetType, setInviteTargetType] = useState<'doctor' | 'relative'>('relative');
   const [inviteRelation, setInviteRelation] = useState('family');
+  const [inviteDoctorRole, setInviteDoctorRole] = useState<DoctorRole>('psychiatrist');
+  const [updatingDoctorRole, setUpdatingDoctorRole] = useState(false);
   const [invitePerms, setInvitePerms] = useState<LinkPermissions>({
     receiveAlerts: true,
     submitReports: true,
@@ -292,7 +303,9 @@ export function PatientPortal({
 
   const todayId = todayDateId();
   const doneToday = checkins.some((c) => c.date === todayId && !c.missed);
-  const activeDoctor = linksAsSubject.find((l) => l.type === 'doctor' && l.status === 'active');
+  const activeDoctors = linksAsSubject.filter((l) => l.type === 'doctor' && l.status === 'active');
+  const activeDoctor = activeDoctors.find((l) => resolveDoctorRole(l) === 'psychiatrist') || activeDoctors[0];
+  const hasActivePrescriber = activeDoctors.some((l) => resolveDoctorRole(l) === 'psychiatrist');
   const activeRelatives = linksAsSubject.filter((l) => l.type === 'relative' && l.status === 'active');
   const pendingLinks = linksAsSubject.filter((l) => l.status === 'pending');
   const openRelativeNotices = relativeAlerts.filter((n) => n.status === 'sent');
@@ -1165,8 +1178,9 @@ export function PatientPortal({
 
   // ─── Sub-screens: Circle Add / Invite / Person Detail (S23-S26) ────────────
   if (subMode === 'add_circle') {
-    const canAddDoctor = !activeDoctor;
+    const canAddDoctor = activeDoctors.length < 10;
     const canAddRelative = activeRelatives.length < 3;
+    const willBeExtraDoctor = activeDoctors.length >= 1;
     return (
       <div className="max-w-lg mx-auto space-y-5">
         <div className="flex items-center gap-3">
@@ -1197,14 +1211,17 @@ export function PatientPortal({
             <button
               type="button"
               disabled={!canAddDoctor}
-              onClick={() => setInviteTargetType('doctor')}
+              onClick={() => {
+                setInviteTargetType('doctor');
+                setInviteDoctorRole(hasActivePrescriber ? 'psychologist' : 'psychiatrist');
+              }}
               className={`flex-1 min-h-[48px] rounded-[12px] border text-sm font-medium cursor-pointer disabled:opacity-40 ${
                 inviteTargetType === 'doctor'
                   ? 'bg-[var(--primary-soft)] border-[var(--primary)] text-[var(--primary)]'
                   : 'border-[var(--line)]'
               }`}
             >
-              {locale === 'ar' ? 'دكتور' : 'Doctor'}
+              {locale === 'ar' ? 'طبيب / معالج' : 'Doctor / Therapist'}
             </button>
           </div>
 
@@ -1235,14 +1252,59 @@ export function PatientPortal({
               />
             </div>
           ) : (
-            <p className="text-sm text-[var(--ink-2)] leading-relaxed">
-              {locale === 'ar'
-                ? byForm(
-                    'الدكتور هيشوف إجاباتك وملخص كلامك (لو وافقت) ويقدر يحدد ميعاد جلستك الجاية.',
-                    'الدكتور هيشوف إجاباتك وملخص كلامك (لو وافقتي) ويقدر يحدد ميعاد جلستك الجاية.'
-                  )
-                : 'Your doctor will see your check-ins and summaries (per your consent settings) and schedule visits.'}
-            </p>
+            <div className="space-y-3">
+              <div className="text-sm font-semibold">
+                {locale === 'ar' ? 'اختر دور الطبيب / المعالج' : 'Choose doctor / therapist role'}
+              </div>
+              <div className="space-y-2">
+                {DOCTOR_ROLES.map((roleKey) => {
+                  const meta = DOCTOR_ROLE_LABELS[roleKey];
+                  const selected = inviteDoctorRole === roleKey;
+                  return (
+                    <button
+                      key={roleKey}
+                      type="button"
+                      onClick={() => setInviteDoctorRole(roleKey)}
+                      className={`w-full text-start p-3 rounded-[12px] border cursor-pointer transition-colors ${
+                        selected
+                          ? 'border-[var(--primary)] bg-[var(--primary-soft)]/50'
+                          : 'border-[var(--line)] bg-[var(--bg)] hover:border-[var(--primary)]/40'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-sm">
+                          {locale === 'ar' ? meta.ar : meta.en}
+                        </span>
+                        {meta.canPrescribe && (
+                          <span className="text-[11px] font-medium text-[var(--primary)]">
+                            {locale === 'ar' ? 'يصف الأدوية' : 'Prescribes meds'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[var(--mute)] mt-0.5">
+                        {locale === 'ar' ? meta.descAr : meta.descEn}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {inviteDoctorRole === 'psychiatrist' && hasActivePrescriber && (
+                <div className="p-3 rounded-[12px] bg-[var(--warm-soft)]/50 border border-[var(--warm)]/30 text-xs text-[var(--ink-2)] leading-relaxed">
+                  {locale === 'ar'
+                    ? 'تنبيه: يمكن لطبيب نفسي واحد فقط تعديل وإضافة الأدوية. عند تأكيد هذا الطبيب كطبيب نفسي، سيتم نقل صلاحية الأدوية إليه تلقائياً.'
+                    : 'Note: Only one psychiatrist can manage medications. Confirming this invite as Psychiatrist will transfer prescribing permission to them.'}
+                </div>
+              )}
+
+              {willBeExtraDoctor && (
+                <div className="p-3 rounded-[12px] bg-[var(--sky-soft)]/50 border border-[var(--sky)]/30 text-xs text-[var(--ink-2)] leading-relaxed">
+                  {locale === 'ar'
+                    ? `لديك حالياً ${activeDoctors.length} طبيب/معالج. إضافة طبيب أو معالج إضافي يزيد قيمة الاشتراك بنسبة +50% لكل طبيب إضافي فوق الأول.`
+                    : `You currently have ${activeDoctors.length} active doctor(s). Each additional doctor adds +50% to your subscription plan price.`}
+                </div>
+              )}
+            </div>
           )}
 
           <Button
@@ -1254,7 +1316,8 @@ export function PatientPortal({
                 creatorName: profile.displayName,
                 creatorRole: 'subject',
                 targetType: inviteTargetType,
-                relation: inviteTargetType === 'doctor' ? 'doctor' : inviteRelation,
+                relation: inviteTargetType === 'doctor' ? inviteDoctorRole : inviteRelation,
+                doctorRole: inviteTargetType === 'doctor' ? inviteDoctorRole : undefined,
                 permissions:
                   inviteTargetType === 'doctor'
                     ? { receiveAlerts: true, submitReports: false, viewReportContentBySubject: false }
@@ -1316,6 +1379,8 @@ export function PatientPortal({
   }
 
   if (subMode === 'person_detail' && selectedPerson) {
+    const selectedDocRole =
+      selectedPerson.type === 'doctor' ? resolveDoctorRole(selectedPerson) : undefined;
     return (
       <div className="max-w-lg mx-auto space-y-5">
         <div className="flex items-center gap-3">
@@ -1327,12 +1392,18 @@ export function PatientPortal({
             <BackIcon locale={locale} />
           </button>
           <div>
-            <h2 className="text-2xl font-bold">{selectedPerson.memberName}</h2>
-            <p className="text-sm text-[var(--mute)]">{selectedPerson.relation}</p>
+            <h2 className="text-2xl font-bold">
+              {selectedPerson.type === 'doctor' ? `د. ${selectedPerson.memberName}` : selectedPerson.memberName}
+            </h2>
+            <p className="text-sm text-[var(--mute)]">
+              {selectedPerson.type === 'doctor'
+                ? getDoctorRoleLabel(selectedDocRole, locale)
+                : selectedPerson.relation}
+            </p>
           </div>
         </div>
 
-        <Card className="space-y-2">
+        <Card className="space-y-4">
           {selectedPerson.type === 'relative' ? (
             <>
               <ConsentToggle
@@ -1357,14 +1428,85 @@ export function PatientPortal({
               />
             </>
           ) : (
-            <ConsentToggle
-              label={locale === 'ar' ? 'الدكتور يشوف ملخص كلامي الحر' : 'Doctor can see free-chat summaries'}
-              checked={subject.consent.shareChatWithDoctor}
-              onChange={async (v) => {
-                await updateSubjectConsent(subject.uid, { ...subject.consent, shareChatWithDoctor: v });
-                await onReload();
-              }}
-            />
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <div className="text-sm font-semibold">
+                  {locale === 'ar' ? 'دور الطبيب في فريق الرعاية' : 'Role in your care team'}
+                </div>
+                <div className="space-y-2">
+                  {DOCTOR_ROLES.map((roleKey) => {
+                    const meta = DOCTOR_ROLE_LABELS[roleKey];
+                    const isCurrent = selectedDocRole === roleKey;
+                    return (
+                      <button
+                        key={roleKey}
+                        type="button"
+                        disabled={updatingDoctorRole || isCurrent}
+                        onClick={async () => {
+                          setUpdatingDoctorRole(true);
+                          try {
+                            await reassignDoctorRole({
+                              subjectUid: subject.uid,
+                              targetLink: selectedPerson,
+                              newRole: roleKey,
+                              allDoctorLinks: activeDoctors,
+                            });
+                            setSelectedPerson({
+                              ...selectedPerson,
+                              doctorRole: roleKey,
+                              canPrescribe: meta.canPrescribe,
+                              relation: roleKey,
+                            });
+                            showToast(
+                              locale === 'ar'
+                                ? `تم تحديث الدور إلى ${meta.ar}`
+                                : `Role updated to ${meta.en}`
+                            );
+                            await onReload();
+                          } finally {
+                            setUpdatingDoctorRole(false);
+                          }
+                        }}
+                        className={`w-full text-start p-3 rounded-[12px] border cursor-pointer transition-colors disabled:opacity-80 ${
+                          isCurrent
+                            ? 'border-[var(--primary)] bg-[var(--primary-soft)]/50'
+                            : 'border-[var(--line)] bg-[var(--bg)] hover:border-[var(--primary)]/40'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-sm">
+                            {locale === 'ar' ? meta.ar : meta.en}
+                          </span>
+                          {isCurrent ? (
+                            <span className="text-xs font-medium text-[var(--primary)]">
+                              {locale === 'ar' ? 'الدور الحالي' : 'Current'}
+                            </span>
+                          ) : meta.canPrescribe ? (
+                            <span className="text-[11px] text-[var(--primary)]">
+                              {locale === 'ar' ? 'يصف الأدوية' : 'Prescribes meds'}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="text-xs text-[var(--mute)] mt-0.5">
+                          {locale === 'ar' ? meta.descAr : meta.descEn}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-[var(--line)]">
+                <ConsentToggle
+                  label={locale === 'ar' ? 'الدكتور يشوف ملخص كلامي الحر' : 'Doctor can see free-chat summaries'}
+                  checked={subject.consent.shareChatWithDoctor}
+                  onChange={async (v) => {
+                    await updateSubjectConsent(subject.uid, { ...subject.consent, shareChatWithDoctor: v });
+                    await onReload();
+                  }}
+                />
+              </div>
+            </div>
           )}
         </Card>
 
@@ -1481,7 +1623,8 @@ export function PatientPortal({
               <div className="space-y-2.5">
                 {billingPlans.map((plan) => {
                   const selected = selectedPlan?.id === plan.id;
-                  const perMonth = (plan.amount / Math.max(1, plan.durationMonths)).toFixed(1);
+                  const pricing = calculateMultiDoctorPricing(plan.amount, activeDoctors.length);
+                  const perMonth = (pricing.totalAmount / Math.max(1, plan.durationMonths)).toFixed(1);
                   return (
                     <button
                       key={plan.id}
@@ -1505,10 +1648,17 @@ export function PatientPortal({
                               ? ` · ${locale === 'ar' ? plan.descriptionAr : plan.descriptionEn}`
                               : ''}
                           </div>
+                          {pricing.extraDoctors > 0 && (
+                            <div className="text-[11px] font-medium text-[var(--primary)] mt-1">
+                              {locale === 'ar'
+                                ? `الباقة ${pricing.baseAmount} + ${pricing.surchargeAmount} (+${pricing.surchargePct}% لـ ${pricing.extraDoctors} طبيب إضافي)`
+                                : `Base ${pricing.baseAmount} + ${pricing.surchargeAmount} (+${pricing.surchargePct}% for ${pricing.extraDoctors} extra doctor${pricing.extraDoctors > 1 ? 's' : ''})`}
+                            </div>
+                          )}
                         </div>
                         <div className="text-end shrink-0">
                           <div className="font-bold font-code text-base tabular-nums text-[var(--primary)]">
-                            {plan.amount} {plan.currency}
+                            {pricing.totalAmount} {plan.currency}
                           </div>
                           <div className="text-[11px] font-code text-[var(--mute)] tabular-nums">
                             {perMonth} {plan.currency}/mo
@@ -1520,8 +1670,35 @@ export function PatientPortal({
                 })}
               </div>
 
-              {selectedPlan && (
+              {selectedPlan && (() => {
+                const activePricing = calculateMultiDoctorPricing(selectedPlan.amount, activeDoctors.length);
+                return (
                 <div className="space-y-3 pt-3 border-t border-[var(--line)]">
+                  {activePricing.extraDoctors > 0 && (
+                    <div className="p-3 rounded-[12px] bg-[var(--sky-soft)]/45 border border-[var(--sky)]/30 text-xs space-y-1">
+                      <div className="font-semibold text-[var(--ink)]">
+                        {locale === 'ar'
+                          ? `تفاصيل اشتراك فريق رعاية (${activePricing.doctorCount} أطباء/معالجين)`
+                          : `Multi-doctor care team pricing (${activePricing.doctorCount} doctors)`}
+                      </div>
+                      <div className="flex justify-between text-[var(--ink-2)] tabular-nums">
+                        <span>{locale === 'ar' ? 'سعر الباقة الأساسي:' : 'Base plan price:'}</span>
+                        <span>{activePricing.baseAmount} {selectedPlan.currency}</span>
+                      </div>
+                      <div className="flex justify-between text-[var(--ink-2)] tabular-nums">
+                        <span>
+                          {locale === 'ar'
+                            ? `إضافة ${activePricing.extraDoctors} طبيب (+${activePricing.surchargePct}%):`
+                            : `${activePricing.extraDoctors} extra doctor (+${activePricing.surchargePct}%):`}
+                        </span>
+                        <span>+{activePricing.surchargeAmount} {selectedPlan.currency}</span>
+                      </div>
+                      <div className="flex justify-between font-bold text-[var(--primary)] border-t border-[var(--line)] pt-1 tabular-nums">
+                        <span>{locale === 'ar' ? 'الإجمالي المطلوب:' : 'Total due:'}</span>
+                        <span>{activePricing.totalAmount} {selectedPlan.currency}</span>
+                      </div>
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-xs text-[var(--mute)] mb-1">
@@ -1567,6 +1744,10 @@ export function PatientPortal({
                           patientUid: profile.uid,
                           patientName: profile.displayName,
                           plan: selectedPlan,
+                          doctorCount: activePricing.doctorCount,
+                          baseAmount: activePricing.baseAmount,
+                          surchargeAmount: activePricing.surchargeAmount,
+                          totalAmount: activePricing.totalAmount,
                           method: payMethod,
                           referenceCode: payReference,
                         });
@@ -1587,12 +1768,13 @@ export function PatientPortal({
                       {submittingPayment
                         ? t(locale, 'loading')
                         : locale === 'ar'
-                        ? `طلب تفعيل (${selectedPlan.amount} ${selectedPlan.currency})`
-                        : `Submit Request (${selectedPlan.amount} ${selectedPlan.currency})`}
+                        ? `طلب تفعيل (${activePricing.totalAmount} ${selectedPlan.currency})`
+                        : `Submit Request (${activePricing.totalAmount} ${selectedPlan.currency})`}
                     </span>
                   </Button>
                 </div>
-              )}
+                );
+              })()}
             </>
           )}
         </Card>
@@ -2085,8 +2267,15 @@ export function PatientPortal({
                             {t(locale, 'S09_circleTitle')}
                           </div>
                           <div className="text-xs text-[var(--ink-2)] tabular-nums">
-                            {activeDoctor ? 1 : 0} {locale === 'ar' ? 'دكتور' : 'doctor'} · {activeRelatives.length}{' '}
-                            {locale === 'ar' ? 'أقارب' : 'family'}
+                            {activeDoctors.length}{' '}
+                            {locale === 'ar'
+                              ? activeDoctors.length === 1
+                                ? 'طبيب'
+                                : 'أطباء'
+                              : activeDoctors.length === 1
+                              ? 'doctor'
+                              : 'doctors'}{' '}
+                            · {activeRelatives.length} {locale === 'ar' ? 'أقارب' : 'family'}
                           </div>
                         </div>
                       </button>
@@ -2174,7 +2363,7 @@ export function PatientPortal({
                         variant="primary"
                         className="flex-1"
                         onClick={async () => {
-                          await confirmLinkInvite(subject.uid, pl, true);
+                          await confirmLinkInvite(subject.uid, pl, true, linksAsSubject);
                           notifyEvent({ type: 'circle_joined', linkId: pl.id });
                           showToast(locale === 'ar' ? `${pl.memberName} بقى في دايرتك` : `${pl.memberName} added`);
                           await onReload();
@@ -2251,11 +2440,12 @@ export function PatientPortal({
                     </button>
                   </div>
                   <div className="flex items-center gap-3 flex-wrap">
-                    {activeDoctor && (
+                    {activeDoctors.map((docLink) => (
                       <button
+                        key={docLink.id}
                         type="button"
                         onClick={() => {
-                          setSelectedPerson(activeDoctor);
+                          setSelectedPerson(docLink);
                           setSubMode('person_detail');
                         }}
                         className="flex items-center gap-2.5 pe-3 ps-1.5 py-1.5 rounded-[14px] bg-[var(--sky-soft)]/70 border border-[var(--sky)]/25 text-sm font-medium text-[var(--ink)] hover:border-[var(--sky)] cursor-pointer transition-colors"
@@ -2263,9 +2453,9 @@ export function PatientPortal({
                         <span className="w-7 h-7 rounded-[10px] bg-[var(--sky)] text-white flex items-center justify-center text-xs font-bold">
                           د
                         </span>
-                        <span>{activeDoctor.memberName}</span>
+                        <span>{docLink.memberName}</span>
                       </button>
-                    )}
+                    ))}
                     {activeRelatives.map((r, idx) => {
                       const tones = [
                         { bg: 'var(--sage-soft)', fg: 'var(--sage)' },
@@ -2507,41 +2697,74 @@ export function PatientPortal({
             {joinSuccess && <p className="text-xs text-[var(--primary)] font-medium">{joinSuccess}</p>}
           </Card>
 
-          {/* Doctor Section */}
+          {/* Doctors / Care Team Section */}
           <div className="space-y-2.5">
-            <h3 className="text-sm font-semibold text-[var(--mute)]">{t(locale, 'S22_myDoctor')}</h3>
-            {activeDoctor ? (
-              <Card
-                onClick={() => {
-                  setSelectedPerson(activeDoctor);
-                  setSubMode('person_detail');
-                }}
-                className="flex items-center justify-between"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-[14px] bg-[var(--sky-soft)] text-[var(--sky)] flex items-center justify-center font-bold">
-                    د
-                  </div>
-                  <div>
-                    <div className="font-semibold">د. {activeDoctor.memberName}</div>
-                    <div className="text-xs text-[var(--mute)]">
-                      {locale === 'ar' ? 'متصل' : 'Connected'}
+            <h3 className="text-sm font-semibold text-[var(--mute)]">
+              {locale === 'ar'
+                ? `فريق الأطباء والمعالجين (${activeDoctors.length})`
+                : `Doctors & Care Team (${activeDoctors.length})`}
+            </h3>
+            {activeDoctors.map((docLink) => {
+              const role = resolveDoctorRole(docLink);
+              const isPrescriber = role === 'psychiatrist';
+              return (
+                <Card
+                  key={docLink.id}
+                  onClick={() => {
+                    setSelectedPerson(docLink);
+                    setSubMode('person_detail');
+                  }}
+                  className="flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-11 h-11 rounded-[14px] bg-[var(--sky-soft)] text-[var(--sky)] flex items-center justify-center font-bold shrink-0">
+                      د
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">د. {docLink.memberName}</div>
+                      <div className="text-xs text-[var(--mute)] flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium text-[var(--primary)]">
+                          {getDoctorRoleLabel(role, locale)}
+                        </span>
+                        {isPrescriber && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{locale === 'ar' ? 'يصف الأدوية' : 'Prescribes meds'}</span>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
+                  <span className="text-sm font-medium text-[var(--sky)] shrink-0">
+                    {locale === 'ar' ? 'إدارة' : 'Manage'}
+                  </span>
+                </Card>
+              );
+            })}
+            <Card
+              onClick={() => {
+                setInviteTargetType('doctor');
+                setInviteDoctorRole(hasActivePrescriber ? 'psychologist' : 'psychiatrist');
+                setSubMode('add_circle');
+              }}
+              className="text-center py-5 bg-[var(--sky-soft)]/45 border-[var(--sky)]/30 text-[var(--sky)] font-medium space-y-1"
+            >
+              <div>
+                +{' '}
+                {activeDoctors.length === 0
+                  ? t(locale, 'S22_addDoctor')
+                  : locale === 'ar'
+                  ? 'إضافة طبيب أو معالج آخر'
+                  : 'Add another doctor or therapist'}
+              </div>
+              {activeDoctors.length >= 1 && (
+                <div className="text-[11px] font-normal text-[var(--mute)]">
+                  {locale === 'ar'
+                    ? 'إضافة طبيب إضافي تزيد الاشتراك +50% لكل طبيب فوق الأول'
+                    : 'Each extra doctor adds +50% to your subscription price'}
                 </div>
-                <span className="text-sm font-medium text-[var(--sky)]">{locale === 'ar' ? 'إدارة' : 'Manage'}</span>
-              </Card>
-            ) : (
-              <Card
-                onClick={() => {
-                  setInviteTargetType('doctor');
-                  setSubMode('add_circle');
-                }}
-                className="text-center py-6 bg-[var(--sky-soft)]/45 border-[var(--sky)]/30 text-[var(--sky)] font-medium"
-              >
-                + {t(locale, 'S22_addDoctor')}
-              </Card>
-            )}
+              )}
+            </Card>
           </div>
 
           {/* Relatives Section */}

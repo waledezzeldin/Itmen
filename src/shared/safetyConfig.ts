@@ -1,6 +1,7 @@
 import type { CountryCode, PlatformConfig } from './types.ts';
 
 export const DEFAULT_TRIAL_DAYS = 14;
+export const DEFAULT_DOCTOR_COMMISSION_PCT = 20;
 
 export const BUNDLED_SAFETY_CONFIG: Record<CountryCode, PlatformConfig> = {
   EG: {
@@ -10,6 +11,7 @@ export const BUNDLED_SAFETY_CONFIG: Record<CountryCode, PlatformConfig> = {
     mentalHealthHotline: '16328',
     consentVersion: 2,
     trialDays: DEFAULT_TRIAL_DAYS,
+    doctorCommissionPct: DEFAULT_DOCTOR_COMMISSION_PCT,
   },
   AE: {
     country: 'AE',
@@ -18,6 +20,7 @@ export const BUNDLED_SAFETY_CONFIG: Record<CountryCode, PlatformConfig> = {
     mentalHealthHotline: '8004673',
     consentVersion: 2,
     trialDays: DEFAULT_TRIAL_DAYS,
+    doctorCommissionPct: DEFAULT_DOCTOR_COMMISSION_PCT,
   },
   SA: {
     country: 'SA',
@@ -26,6 +29,7 @@ export const BUNDLED_SAFETY_CONFIG: Record<CountryCode, PlatformConfig> = {
     mentalHealthHotline: '920033360',
     consentVersion: 2,
     trialDays: DEFAULT_TRIAL_DAYS,
+    doctorCommissionPct: DEFAULT_DOCTOR_COMMISSION_PCT,
   },
 };
 

@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -14,6 +15,15 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { BUNDLED_SAFETY_CONFIG, CONSENT_VERSION } from '../shared/safetyConfig';
+import {
+  calculateDoctorCommissions,
+  clampCommissionPct,
+  DEFAULT_DOCTOR_COMMISSION_PCT,
+  isPrescribingRole,
+  isValidDoctorRole,
+  resolveDoctorRole,
+  roundMoney,
+} from '../shared/careTeam';
 import { buildDemoPersonas } from '../shared/demoPersonas';
 import {
   AdminInvite,
@@ -29,7 +39,13 @@ import {
   DailyCheckin,
   QuestionnaireResult,
   DailyMedicationLog,
+  DoctorCommission,
+  DoctorNote,
+  DoctorNoteCategory,
   DoctorProfile,
+  DoctorRole,
+  DoctorSettlement,
+  DoctorSettlementMethod,
   DoseUnit,
   LinkPermissions,
   Medication,
@@ -515,11 +531,14 @@ export async function createInviteCode(params: {
   creatorRole: 'subject' | 'doctor';
   targetType: 'doctor' | 'relative' | 'patient';
   relation: string;
+  doctorRole?: DoctorRole;
   permissions: LinkPermissions;
 }): Promise<CareInvite> {
   const code = makeInviteCode();
   const path = `invites/${code}`;
   const expiresAt = new Date(Date.now() + 72 * 3600 * 1000).toISOString();
+  const hasDocRole = params.targetType === 'doctor' && isValidDoctorRole(params.doctorRole);
+  const safeDoctorRole = hasDocRole ? params.doctorRole : undefined;
   try {
     const invite: Omit<CareInvite, 'createdAt' | 'updatedAt'> = {
       code,
@@ -527,7 +546,13 @@ export async function createInviteCode(params: {
       creatorName: params.creatorName.slice(0, 80),
       creatorRole: params.creatorRole,
       targetType: params.targetType,
-      relation: params.relation.slice(0, 40),
+      relation: (safeDoctorRole ?? params.relation).slice(0, 40),
+      ...(safeDoctorRole
+        ? {
+            doctorRole: safeDoctorRole,
+            canPrescribe: isPrescribingRole(safeDoctorRole),
+          }
+        : {}),
       permissions: params.permissions,
       status: 'open',
       expiresAt,
@@ -571,6 +596,7 @@ export async function acceptInviteCode(params: {
   acceptorUid: string;
   acceptorName: string;
   asDoctor?: boolean;
+  doctorRole?: DoctorRole;
 }): Promise<CareInvite> {
   const cleanCode = params.code.trim().toUpperCase();
   const path = `invites/${cleanCode}`;
@@ -612,25 +638,42 @@ export async function acceptInviteCode(params: {
       throw new Error('LINK_ALREADY_PENDING');
     }
 
-    await updateDoc(doc(db, 'invites', cleanCode), {
-      status: 'accepted',
+    const inviteRef = doc(db, 'invites', cleanCode);
+    const inviteUpdatePayload = {
+      status: 'accepted' as const,
       acceptedByUid: params.acceptorUid,
       acceptedByName: params.acceptorName.slice(0, 80),
       updatedAt: serverTimestamp(),
-    });
+    };
 
     if (invite.creatorRole === 'subject') {
       // Invitee accepting subject's invite creates pending link requiring subject confirm (LINK-04)
       const linkType = invite.targetType === 'doctor' ? 'doctor' : 'relative';
       const linkId = `${invite.creatorUid}_${params.acceptorUid}_${linkType}`;
-      await setDoc(doc(db, 'links', linkId), {
+      const invitedRole: DoctorRole | undefined =
+        linkType === 'doctor'
+          ? isValidDoctorRole(invite.doctorRole)
+            ? invite.doctorRole
+            : isValidDoctorRole(invite.relation)
+            ? invite.relation
+            : 'therapist'
+          : undefined;
+      const batch = writeBatch(db);
+      batch.update(inviteRef, inviteUpdatePayload);
+      batch.set(doc(db, 'links', linkId), {
         id: linkId,
         subjectUid: invite.creatorUid,
         memberUid: params.acceptorUid,
         subjectName: invite.creatorName.slice(0, 80),
         memberName: params.acceptorName.slice(0, 80),
         type: linkType,
-        relation: invite.relation || linkType,
+        relation: (invitedRole ?? invite.relation ?? linkType).slice(0, 40),
+        ...(invitedRole
+          ? {
+              doctorRole: invitedRole,
+              canPrescribe: isPrescribingRole(invitedRole),
+            }
+          : {}),
         permissions: invite.permissions,
         status: 'pending',
         consentVersion: CONSENT_VERSION,
@@ -638,19 +681,52 @@ export async function acceptInviteCode(params: {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      await batch.commit();
       // Tell the patient someone accepted and is waiting for confirmation.
       notifyEvent({ type: 'circle_joined', linkId });
     } else {
       // Patient accepting doctor's invite creates active doctor link directly
+      const existingActiveDoctors = asSubject.filter(
+        (l) => l.type === 'doctor' && l.status === 'active'
+      );
+      const hasExistingPrescriber = existingActiveDoctors.some(
+        (l) => resolveDoctorRole(l) === 'psychiatrist'
+      );
+      const chosenRole: DoctorRole = isValidDoctorRole(params.doctorRole)
+        ? params.doctorRole
+        : hasExistingPrescriber
+        ? 'therapist'
+        : 'psychiatrist';
+      const willPrescribe = isPrescribingRole(chosenRole);
       const linkId = `${params.acceptorUid}_${invite.creatorUid}_doctor`;
-      await setDoc(doc(db, 'links', linkId), {
+      const batch = writeBatch(db);
+      batch.update(inviteRef, inviteUpdatePayload);
+      if (willPrescribe) {
+        for (const other of existingActiveDoctors) {
+          if (resolveDoctorRole(other) === 'psychiatrist' || other.canPrescribe) {
+            batch.update(doc(db, 'links', other.id), {
+              doctorRole: 'therapist',
+              canPrescribe: false,
+              relation: 'therapist',
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        batch.update(doc(db, 'subjects', params.acceptorUid), {
+          prescribingDoctorUid: invite.creatorUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      batch.set(doc(db, 'links', linkId), {
         id: linkId,
         subjectUid: params.acceptorUid,
         memberUid: invite.creatorUid,
         subjectName: params.acceptorName.slice(0, 80),
         memberName: invite.creatorName.slice(0, 80),
         type: 'doctor',
-        relation: 'doctor',
+        relation: chosenRole,
+        doctorRole: chosenRole,
+        canPrescribe: willPrescribe,
         permissions: { receiveAlerts: true, submitReports: false, viewReportContentBySubject: false },
         status: 'active',
         consentVersion: CONSENT_VERSION,
@@ -658,6 +734,13 @@ export async function acceptInviteCode(params: {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      await batch.commit();
+      await logAudit({
+        actorUid: params.acceptorUid,
+        action: willPrescribe ? 'doctor_prescriber_changed' : 'doctor_role_assigned',
+        subjectUid: params.acceptorUid,
+        reason: `${invite.creatorName}: ${chosenRole}`,
+      }).catch(() => {});
       notifyEvent({ type: 'circle_joined', linkId });
     }
 
@@ -682,14 +765,67 @@ export async function acceptInviteCode(params: {
 export async function confirmLinkInvite(
   subjectUid: string,
   link: CareLink,
-  confirm: boolean
+  confirm: boolean,
+  allLinksForSubject?: CareLink[],
+  explicitDoctorRole?: DoctorRole
 ): Promise<void> {
   const path = `links/${link.id}`;
   try {
-    await updateDoc(doc(db, 'links', link.id), {
-      status: confirm ? 'active' : 'revoked',
-      updatedAt: serverTimestamp(),
-    });
+    if (confirm && link.type === 'doctor') {
+      const existingLinks = allLinksForSubject ?? (await listMyLinksAsSubject(subjectUid));
+      const activeDoctors = existingLinks.filter(
+        (l) => l.type === 'doctor' && l.status === 'active' && l.id !== link.id
+      );
+      const hasExistingPrescriber = activeDoctors.some(
+        (l) => resolveDoctorRole(l) === 'psychiatrist'
+      );
+      const chosenRole: DoctorRole = isValidDoctorRole(explicitDoctorRole)
+        ? explicitDoctorRole
+        : isValidDoctorRole(link.doctorRole)
+        ? link.doctorRole
+        : isValidDoctorRole(link.relation)
+        ? link.relation
+        : hasExistingPrescriber
+        ? 'therapist'
+        : 'psychiatrist';
+      const willPrescribe = isPrescribingRole(chosenRole);
+      const batch = writeBatch(db);
+      if (willPrescribe) {
+        for (const other of activeDoctors) {
+          if (resolveDoctorRole(other) === 'psychiatrist' || other.canPrescribe) {
+            batch.update(doc(db, 'links', other.id), {
+              doctorRole: 'therapist',
+              canPrescribe: false,
+              relation: 'therapist',
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+        batch.update(doc(db, 'subjects', subjectUid), {
+          prescribingDoctorUid: link.memberUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      batch.update(doc(db, 'links', link.id), {
+        status: 'active',
+        doctorRole: chosenRole,
+        canPrescribe: willPrescribe,
+        relation: chosenRole,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      await logAudit({
+        actorUid: subjectUid,
+        action: willPrescribe ? 'doctor_prescriber_changed' : 'doctor_role_assigned',
+        subjectUid,
+        reason: `${link.memberName}: ${chosenRole}`,
+      }).catch(() => {});
+    } else {
+      await updateDoc(doc(db, 'links', link.id), {
+        status: confirm ? 'active' : 'revoked',
+        updatedAt: serverTimestamp(),
+      });
+    }
     if (link.inviteCode) {
       await updateDoc(doc(db, 'invites', link.inviteCode), {
         status: confirm ? 'confirmed' : 'revoked',
@@ -703,6 +839,59 @@ export async function confirmLinkInvite(
         subjectUid,
       });
     }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function reassignDoctorRole(params: {
+  subjectUid: string;
+  targetLink: CareLink;
+  newRole: DoctorRole;
+  allDoctorLinks: CareLink[];
+}): Promise<void> {
+  const { subjectUid, targetLink, newRole, allDoctorLinks } = params;
+  const path = `links/${targetLink.id}`;
+  const willPrescribe = isPrescribingRole(newRole);
+  try {
+    const batch = writeBatch(db);
+    if (willPrescribe) {
+      for (const other of allDoctorLinks) {
+        if (other.id !== targetLink.id && other.status === 'active') {
+          if (resolveDoctorRole(other) === 'psychiatrist' || other.canPrescribe) {
+            batch.update(doc(db, 'links', other.id), {
+              doctorRole: 'therapist',
+              canPrescribe: false,
+              relation: 'therapist',
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
+      batch.update(doc(db, 'subjects', subjectUid), {
+        prescribingDoctorUid: targetLink.memberUid,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (resolveDoctorRole(targetLink) === 'psychiatrist' || targetLink.canPrescribe) {
+      // Switching the current psychiatrist to a non-prescribing role clears prescribingDoctorUid
+      batch.update(doc(db, 'subjects', subjectUid), {
+        prescribingDoctorUid: deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    batch.update(doc(db, 'links', targetLink.id), {
+      doctorRole: newRole,
+      canPrescribe: willPrescribe,
+      relation: newRole,
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    await logAudit({
+      actorUid: subjectUid,
+      action: willPrescribe ? 'doctor_prescriber_changed' : 'doctor_role_assigned',
+      subjectUid,
+      reason: `${targetLink.memberName}: ${newRole}`,
+    }).catch(() => {});
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -726,10 +915,26 @@ export async function updateLinkPermissions(
 export async function revokeLink(linkId: string, actorUid: string, subjectUid: string): Promise<void> {
   const path = `links/${linkId}`;
   try {
-    await updateDoc(doc(db, 'links', linkId), {
+    const linkRef = doc(db, 'links', linkId);
+    const snap = await getDoc(linkRef);
+    const linkData = snap.exists() ? (snap.data() as CareLink) : null;
+    await updateDoc(linkRef, {
       status: 'revoked',
       updatedAt: serverTimestamp(),
     });
+    if (linkData && linkData.type === 'doctor' && actorUid === subjectUid) {
+      const subjRef = doc(db, 'subjects', subjectUid);
+      const subjSnap = await getDoc(subjRef);
+      if (
+        subjSnap.exists() &&
+        (subjSnap.data() as SubjectRecord).prescribingDoctorUid === linkData.memberUid
+      ) {
+        await updateDoc(subjRef, {
+          prescribingDoctorUid: deleteField(),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    }
     await logAudit({
       actorUid,
       action: 'link_revoked',
@@ -1011,6 +1216,10 @@ export async function upsertPlatformConfig(
   try {
     const ref = doc(db, 'platformConfig', config.country);
     const existing = await getDoc(ref);
+    const prevRate = existing.exists()
+      ? (existing.data() as PlatformConfig).doctorCommissionPct
+      : undefined;
+    const nextRate = clampCommissionPct(config.doctorCommissionPct ?? DEFAULT_DOCTOR_COMMISSION_PCT);
     const payload = {
       country: config.country,
       emergencyAmbulance: config.emergencyAmbulance.slice(0, 20),
@@ -1018,6 +1227,7 @@ export async function upsertPlatformConfig(
       mentalHealthHotline: config.mentalHealthHotline.slice(0, 30),
       consentVersion: config.consentVersion,
       trialDays: Math.min(90, Math.max(0, Math.round(Number(config.trialDays ?? 14)))),
+      doctorCommissionPct: nextRate,
       updatedBy: adminUid,
       updatedAt: serverTimestamp(),
     };
@@ -1028,8 +1238,14 @@ export async function upsertPlatformConfig(
     }
     await logAudit({
       actorUid: adminUid,
-      action: 'config_updated',
-      reason: `Updated ${config.country} safety numbers`,
+      action:
+        prevRate !== undefined && prevRate !== nextRate
+          ? 'commission_rate_updated'
+          : 'config_updated',
+      reason:
+        prevRate !== undefined && prevRate !== nextRate
+          ? `${config.country}: ${prevRate}% → ${nextRate}%`
+          : `Updated ${config.country} safety numbers`,
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
@@ -1527,16 +1743,106 @@ export async function listAllPaymentsForAdmin(): Promise<PaymentRecord[]> {
   }
 }
 
+async function resolvePatientCommissionRate(patientUid: string): Promise<number> {
+  try {
+    const subjSnap = await getDoc(doc(db, 'subjects', patientUid));
+    const country = subjSnap.exists()
+      ? ((subjSnap.data() as SubjectRecord).country as CountryCode)
+      : 'EG';
+    const cfgSnap = await getDoc(doc(db, 'platformConfig', country));
+    const cfg = cfgSnap.exists()
+      ? (cfgSnap.data() as PlatformConfig)
+      : BUNDLED_SAFETY_CONFIG[country];
+    return clampCommissionPct(cfg?.doctorCommissionPct ?? DEFAULT_DOCTOR_COMMISSION_PCT);
+  } catch {
+    return DEFAULT_DOCTOR_COMMISSION_PCT;
+  }
+}
+
+async function listActiveDoctorLinksForPatient(patientUid: string): Promise<CareLink[]> {
+  try {
+    const q = query(
+      collection(db, 'links'),
+      where('subjectUid', '==', patientUid),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ ...(d.data() as Omit<CareLink, 'id'>), id: d.id }))
+      .filter((l) => l.type === 'doctor' && l.status === 'active');
+  } catch {
+    return [];
+  }
+}
+
+async function createCommissionsForPaidPayment(params: {
+  payment: Pick<
+    PaymentRecord,
+    | 'id'
+    | 'patientUid'
+    | 'patientName'
+    | 'planName'
+    | 'durationMonths'
+    | 'baseAmount'
+    | 'surchargeAmount'
+    | 'amount'
+    | 'currency'
+  >;
+  adminUid: string;
+}): Promise<number> {
+  const { payment, adminUid } = params;
+  if (!payment.amount || payment.amount <= 0) return 0;
+  const [activeDoctors, commissionRatePct] = await Promise.all([
+    listActiveDoctorLinksForPatient(payment.patientUid),
+    resolvePatientCommissionRate(payment.patientUid),
+  ]);
+  const computed = calculateDoctorCommissions({
+    payment,
+    activeDoctorLinks: activeDoctors,
+    commissionRatePct,
+  });
+  if (computed.length === 0) return 0;
+
+  const batch = writeBatch(db);
+  for (const row of computed) {
+    const commId = makeSafeId('com');
+    batch.set(doc(db, 'doctorCommissions', commId), {
+      id: commId,
+      ...row,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  await batch.commit();
+
+  await logAudit({
+    actorUid: adminUid,
+    action: 'doctor_commission_created',
+    subjectUid: payment.patientUid,
+    reason: `${computed.length} doctor(s) · ${roundMoney(computed.reduce((s, r) => s + r.commissionAmount, 0))} ${payment.currency} (${commissionRatePct}%)`,
+  }).catch(() => {});
+  return computed.length;
+}
+
 export async function submitPatientPaymentRequest(params: {
   patientUid: string;
   patientName: string;
   plan: SubscriptionPlan;
+  doctorCount?: number;
+  baseAmount?: number;
+  surchargeAmount?: number;
+  totalAmount?: number;
   method: Exclude<PaymentMethod, 'admin_manual'>;
   referenceCode?: string;
   note?: string;
 }): Promise<string> {
   const id = makeSafeId('pay');
   const path = `payments/${id}`;
+  const doctorCount = Math.min(10, Math.max(1, Math.floor(params.doctorCount ?? 1)));
+  const baseAmount = params.baseAmount ?? params.plan.amount;
+  const surchargeAmount =
+    params.surchargeAmount ?? Math.round(baseAmount * (doctorCount - 1) * 0.5);
+  const finalAmount = params.totalAmount ?? baseAmount + surchargeAmount;
   try {
     await setDoc(doc(db, 'payments', id), {
       id,
@@ -1545,7 +1851,10 @@ export async function submitPatientPaymentRequest(params: {
       planId: params.plan.id,
       planName: `${params.plan.nameAr} / ${params.plan.nameEn}`.slice(0, 100),
       durationMonths: params.plan.durationMonths,
-      amount: params.plan.amount,
+      baseAmount,
+      surchargeAmount,
+      doctorCount,
+      amount: finalAmount,
       currency: params.plan.currency,
       method: params.method,
       ...(params.referenceCode?.trim() ? { referenceCode: params.referenceCode.trim().slice(0, 80) } : {}),
@@ -1558,7 +1867,7 @@ export async function submitPatientPaymentRequest(params: {
       actorUid: params.patientUid,
       action: 'payment_requested',
       subjectUid: params.patientUid,
-      reason: `${params.plan.durationMonths}mo (${params.plan.amount} ${params.plan.currency})`,
+      reason: `${params.plan.durationMonths}mo (${finalAmount} ${params.plan.currency}${doctorCount > 1 ? ` · ${doctorCount} doctors` : ''})`,
     });
     return id;
   } catch (err) {
@@ -1625,6 +1934,8 @@ export async function reviewPaymentAndActivateSubscription(params: {
           updatedAt: serverTimestamp(),
         });
       }
+
+      await createCommissionsForPaidPayment({ payment, adminUid });
     }
 
     await logAudit({
@@ -1687,6 +1998,8 @@ export async function adminAssignPatientSubscription(params: {
 
     if (params.status === 'active') {
       const payId = makeSafeId('pay');
+      const activeDoctors = await listActiveDoctorLinksForPatient(cleanUid);
+      const doctorCount = Math.max(1, activeDoctors.length);
       await setDoc(doc(db, 'payments', payId), {
         id: payId,
         patientUid: cleanUid,
@@ -1694,6 +2007,9 @@ export async function adminAssignPatientSubscription(params: {
         planId: params.planId,
         planName: subPayload.planName,
         durationMonths,
+        baseAmount: amount,
+        surchargeAmount: 0,
+        doctorCount,
         amount,
         currency: params.currency,
         method: params.method,
@@ -1704,6 +2020,21 @@ export async function adminAssignPatientSubscription(params: {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
+      await createCommissionsForPaidPayment({
+        payment: {
+          id: payId,
+          patientUid: cleanUid,
+          patientName: subPayload.patientName,
+          planName: subPayload.planName,
+          durationMonths,
+          baseAmount: amount,
+          surchargeAmount: 0,
+          amount,
+          currency: params.currency,
+        },
+        adminUid: params.adminUid,
+      });
     }
 
     await logAudit({
@@ -1712,6 +2043,224 @@ export async function adminAssignPatientSubscription(params: {
       subjectUid: cleanUid,
       reason: `${params.status}: ${durationMonths}mo @ ${amount} ${params.currency}`,
     });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+// ─── Inter-Doctor Shared Care-Team Notes ─────────────────────────────────────
+export async function listDoctorNotes(subjectUid: string): Promise<DoctorNote[]> {
+  const path = `subjects/${subjectUid}/doctorNotes`;
+  try {
+    const q = query(collection(db, 'subjects', subjectUid, 'doctorNotes'), limit(100));
+    const snap = await getDocs(q);
+    const items = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DoctorNote, 'id'>) }));
+    return items.sort((a, b) => {
+      const am =
+        a.createdAt && typeof a.createdAt === 'object' && 'toMillis' in a.createdAt
+          ? (a.createdAt as { toMillis: () => number }).toMillis()
+          : 0;
+      const bm =
+        b.createdAt && typeof b.createdAt === 'object' && 'toMillis' in b.createdAt
+          ? (b.createdAt as { toMillis: () => number }).toMillis()
+          : 0;
+      return bm - am;
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function createDoctorNote(params: {
+  subjectUid: string;
+  authorUid: string;
+  authorName: string;
+  authorRole: DoctorRole;
+  category: DoctorNoteCategory;
+  text: string;
+}): Promise<DoctorNote> {
+  const id = makeSafeId('dnote');
+  const path = `subjects/${params.subjectUid}/doctorNotes/${id}`;
+  const cleanText = params.text.trim().slice(0, 2000);
+  const payload = {
+    id,
+    subjectUid: params.subjectUid,
+    authorUid: params.authorUid,
+    authorName: params.authorName.trim().slice(0, 80) || 'Doctor',
+    authorRole: params.authorRole,
+    category: params.category,
+    text: cleanText,
+    createdAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'subjects', params.subjectUid, 'doctorNotes', id), payload);
+    await logAudit({
+      actorUid: params.authorUid,
+      action: 'doctor_note_created',
+      subjectUid: params.subjectUid,
+      reason: params.category,
+    }).catch(() => {});
+    return payload as unknown as DoctorNote;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteDoctorNote(subjectUid: string, noteId: string): Promise<void> {
+  const path = `subjects/${subjectUid}/doctorNotes/${noteId}`;
+  try {
+    await deleteDoc(doc(db, 'subjects', subjectUid, 'doctorNotes', noteId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+// ─── Doctor Commissions & Settlements ────────────────────────────────────────
+function sortByCreatedAtDesc<T extends { createdAt?: unknown }>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => {
+    const am =
+      a.createdAt && typeof a.createdAt === 'object' && 'toMillis' in a.createdAt
+        ? (a.createdAt as { toMillis: () => number }).toMillis()
+        : 0;
+    const bm =
+      b.createdAt && typeof b.createdAt === 'object' && 'toMillis' in b.createdAt
+        ? (b.createdAt as { toMillis: () => number }).toMillis()
+        : 0;
+    return bm - am;
+  });
+}
+
+export async function listDoctorCommissionsForAdmin(maxCount = 200): Promise<DoctorCommission[]> {
+  const path = 'doctorCommissions';
+  try {
+    const q = query(collection(db, 'doctorCommissions'), limit(maxCount));
+    const snap = await getDocs(q);
+    return sortByCreatedAtDesc(
+      snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DoctorCommission, 'id'>) }))
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function listDoctorCommissionsForDoctor(doctorUid: string): Promise<DoctorCommission[]> {
+  const path = 'doctorCommissions';
+  try {
+    const q = query(
+      collection(db, 'doctorCommissions'),
+      where('doctorUid', '==', doctorUid),
+      limit(200)
+    );
+    const snap = await getDocs(q);
+    return sortByCreatedAtDesc(
+      snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DoctorCommission, 'id'>) }))
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function listDoctorSettlementsForAdmin(maxCount = 150): Promise<DoctorSettlement[]> {
+  const path = 'doctorSettlements';
+  try {
+    const q = query(collection(db, 'doctorSettlements'), limit(maxCount));
+    const snap = await getDocs(q);
+    return sortByCreatedAtDesc(
+      snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DoctorSettlement, 'id'>) }))
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function listDoctorSettlementsForDoctor(doctorUid: string): Promise<DoctorSettlement[]> {
+  const path = 'doctorSettlements';
+  try {
+    const q = query(
+      collection(db, 'doctorSettlements'),
+      where('doctorUid', '==', doctorUid),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return sortByCreatedAtDesc(
+      snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DoctorSettlement, 'id'>) }))
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function settleDoctorHeldCommissions(params: {
+  doctorUid: string;
+  doctorName: string;
+  currency: CurrencyCode;
+  heldCommissions: DoctorCommission[];
+  method: DoctorSettlementMethod;
+  referenceCode?: string;
+  note?: string;
+  adminUid: string;
+}): Promise<DoctorSettlement> {
+  const matching = params.heldCommissions
+    .filter(
+      (c) =>
+        c.doctorUid === params.doctorUid &&
+        c.currency === params.currency &&
+        c.status === 'held'
+    )
+    .slice(0, 200);
+  if (matching.length === 0) {
+    throw new Error('NO_HELD_COMMISSIONS');
+  }
+  const amount = roundMoney(matching.reduce((s, c) => s + c.commissionAmount, 0));
+  if (amount <= 0) {
+    throw new Error('ZERO_SETTLEMENT_AMOUNT');
+  }
+
+  const settlementId = makeSafeId('stl');
+  const settledAt = new Date().toISOString();
+  const path = `doctorSettlements/${settlementId}`;
+  const commissionIds = matching.map((c) => c.id);
+  const settlementDoc: Omit<DoctorSettlement, 'createdAt'> = {
+    id: settlementId,
+    doctorUid: params.doctorUid,
+    doctorName: params.doctorName.trim().slice(0, 80) || 'Doctor',
+    amount,
+    currency: params.currency,
+    commissionCount: matching.length,
+    commissionIds,
+    method: params.method,
+    ...(params.referenceCode?.trim()
+      ? { referenceCode: params.referenceCode.trim().slice(0, 80) }
+      : {}),
+    ...(params.note?.trim() ? { note: params.note.trim().slice(0, 300) } : {}),
+    settledBy: params.adminUid,
+    settledAt,
+  };
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'doctorSettlements', settlementId), {
+      ...settlementDoc,
+      createdAt: serverTimestamp(),
+    });
+    for (const c of matching) {
+      batch.update(doc(db, 'doctorCommissions', c.id), {
+        status: 'settled',
+        settlementId,
+        settledAt,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+
+    await logAudit({
+      actorUid: params.adminUid,
+      action: 'doctor_settlement_created',
+      subjectUid: params.doctorUid,
+      reason: `${params.doctorName}: ${amount} ${params.currency} (${matching.length} entries · ${params.method})`,
+    }).catch(() => {});
+
+    return settlementDoc;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
