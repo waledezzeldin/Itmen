@@ -15,7 +15,7 @@ export default defineConfig(() => {
         includeAssets: [
           'favicon.ico',
           'apple-touch-icon.png',
-          'icon.svg',
+          'app-icon-mark.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
@@ -27,26 +27,26 @@ export default defineConfig(() => {
           description:
             'Bilingual Arabic/English AI care-circle platform connecting patients, trusted relatives, clinicians, and operations for safe daily follow-up between visits.',
           theme_color: '#1B7A7E',
-          background_color: '#F4F7F6',
+          background_color: '#FFFFFF',
           display: 'standalone',
           orientation: 'portrait',
           start_url: '/',
           scope: '/',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: '/pwa-192x192.png?v=2',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: '/pwa-512x512.png?v=2',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: '/pwa-maskable-512x512.png?v=2',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -56,6 +56,7 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, /^v$/],
           navigateFallbackDenylist: [/^\/api\//],
           // Web Push + notification click handling (public/push-sw.js).
           importScripts: ['/push-sw.js'],
