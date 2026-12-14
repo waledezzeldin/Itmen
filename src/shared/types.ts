@@ -444,6 +444,14 @@ export interface PatientSubscription {
   planName: string;
   durationMonths: number;
   amountPaid: number;
+  /** Single-doctor base plan price for this active cycle. */
+  baseAmount?: number;
+  /** Number of paid doctor slots included in this subscription (1..10, legacy defaults to 1). */
+  doctorSlots?: number;
+  /** Latest full subscription payment ID for idempotent commission creation across the cycle. */
+  cyclePaymentId?: string;
+  /** Doctor UIDs already credited commission for the current subscription cycle. */
+  commissionedDoctorUids?: string[];
   currency: CurrencyCode;
   status: PatientSubscriptionStatus;
   startedAt: string;
@@ -453,6 +461,8 @@ export interface PatientSubscription {
   updatedAt?: unknown;
 }
 
+export type PaymentKind = 'subscription' | 'upgrade_doctor_slot';
+
 export interface PaymentRecord {
   id: string;
   patientUid: string;
@@ -460,6 +470,8 @@ export interface PaymentRecord {
   planId: string;
   planName: string;
   durationMonths: number;
+  paymentKind?: PaymentKind;
+  previousDoctorCount?: number;
   baseAmount?: number;
   surchargeAmount?: number;
   doctorCount?: number;

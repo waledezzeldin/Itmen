@@ -2,8 +2,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calculateDoctorCommissions,
+  calculateDoctorUpgradePricing,
   calculateMultiDoctorPricing,
   canLinkPrescribe,
+  evaluateDoctorSlotAccess,
   isPrescribingRole,
   resolveDoctorRole,
   summarizeDoctorBalances,
@@ -127,7 +129,7 @@ describe('doctor commissions & settlements', () => {
     assert.equal(rows[0].status, 'held');
   });
 
-  it('splits multi-doctor commission deterministically with psychiatrist receiving rounding cent', () => {
+  it('computes multi-doctor commission from the single-doctor base plan price for each doctor', () => {
     const rows = calculateDoctorCommissions({
       payment: {
         id: 'pay_2',
@@ -151,11 +153,115 @@ describe('doctor commissions & settlements', () => {
     assert.equal(rows.length, 3);
     assert.equal(rows[0].doctorUid, 'docA');
     assert.equal(rows[0].doctorRole, 'psychiatrist');
-    assert.equal(rows[0].commissionAmount, 33.34);
-    assert.equal(rows[1].commissionAmount, 33.33);
-    assert.equal(rows[2].commissionAmount, 33.33);
-    const total = rows.reduce((s, r) => s + Math.round(r.commissionAmount * 100), 0);
-    assert.equal(total, 10000);
+    // Each doctor earns 20% of the single-doctor base plan (250), NOT 500/3.
+    for (const row of rows) {
+      assert.equal(row.allocatedAmount, 250);
+      assert.equal(row.commissionAmount, 50);
+      assert.equal(row.paymentAmount, 500);
+    }
+  });
+
+  it('skips already-commissioned doctors and honors maxDoctors cap on slot upgrades', () => {
+    const rows = calculateDoctorCommissions({
+      payment: {
+        id: 'pay_upg_1',
+        patientUid: 'pat1',
+        patientName: 'Sara',
+        planName: '1 Month',
+        durationMonths: 1,
+        baseAmount: 250,
+        surchargeAmount: 125,
+        amount: 125,
+        currency: 'EGP',
+      },
+      activeDoctorLinks: [
+        makeDoctorLink('docA', 'Dr A', 'psychiatrist', true),
+        makeDoctorLink('docB', 'Dr B', 'cbt_therapist', false),
+        makeDoctorLink('docC', 'Dr C', 'psychologist', false),
+      ],
+      commissionRatePct: 20,
+      excludeDoctorUids: ['docA'],
+      maxDoctors: 1,
+    });
+
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].doctorUid, 'docB');
+    // Commission is still 20% of the single-doctor base plan (250 => 50), NOT 20% of the 125 upgrade diff.
+    assert.equal(rows[0].allocatedAmount, 250);
+    assert.equal(rows[0].commissionAmount, 50);
+  });
+
+  it('computes exact upgrade price difference when adding 2nd or 3rd doctor', () => {
+    assert.deepEqual(calculateDoctorUpgradePricing(250, 1, 2), {
+      baseAmount: 250,
+      currentDoctorCount: 1,
+      targetDoctorCount: 2,
+      addedDoctors: 1,
+      currentPlanTotal: 250,
+      targetPlanTotal: 375,
+      differenceAmount: 125,
+      surchargePctAdded: 50,
+    });
+    assert.deepEqual(calculateDoctorUpgradePricing(250, 2, 3), {
+      baseAmount: 250,
+      currentDoctorCount: 2,
+      targetDoctorCount: 3,
+      addedDoctors: 1,
+      currentPlanTotal: 375,
+      targetPlanTotal: 500,
+      differenceAmount: 125,
+      surchargePctAdded: 50,
+    });
+    assert.deepEqual(calculateDoctorUpgradePricing(250, 1, 3), {
+      baseAmount: 250,
+      currentDoctorCount: 1,
+      targetDoctorCount: 3,
+      addedDoctors: 2,
+      currentPlanTotal: 250,
+      targetPlanTotal: 500,
+      differenceAmount: 250,
+      surchargePctAdded: 100,
+    });
+  });
+
+  it('gates adding another doctor when active doctor count meets paid doctorSlots', () => {
+    const atLimit = evaluateDoctorSlotAccess({
+      activeDoctorCount: 1,
+      hasActiveSubscription: true,
+      subscriptionDoctorSlots: 1,
+    });
+    assert.equal(atLimit.needsUpgrade, true);
+    assert.equal(atLimit.allowedSlots, 1);
+    assert.equal(atLimit.suggestedTargetSlots, 2);
+
+    const hasPaidSeat = evaluateDoctorSlotAccess({
+      activeDoctorCount: 1,
+      hasActiveSubscription: true,
+      subscriptionDoctorSlots: 2,
+    });
+    assert.equal(hasPaidSeat.needsUpgrade, false);
+    assert.equal(hasPaidSeat.remainingSlots, 1);
+
+    const legacySub = evaluateDoctorSlotAccess({
+      activeDoctorCount: 1,
+      hasActiveSubscription: true,
+      subscriptionDoctorSlots: undefined,
+    });
+    assert.equal(legacySub.needsUpgrade, true);
+    assert.equal(legacySub.allowedSlots, 1);
+
+    const trialFirstDoc = evaluateDoctorSlotAccess({
+      activeDoctorCount: 0,
+      hasActiveSubscription: false,
+    });
+    assert.equal(trialFirstDoc.needsUpgrade, false);
+
+    const trialSecondDoc = evaluateDoctorSlotAccess({
+      activeDoctorCount: 1,
+      hasActiveSubscription: false,
+    });
+    assert.equal(trialSecondDoc.needsUpgrade, true);
+    assert.equal(trialSecondDoc.suggestedTargetSlots, 2);
   });
 
   it('ignores non-active links and zero payments', () => {

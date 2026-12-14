@@ -268,8 +268,8 @@ export function AdminCommissionsPanel({
           </h3>
           <p className="text-xs text-[var(--mute)]">
             {locale === 'ar'
-              ? 'تُحسب العمولة تلقائيًا من إجمالي كل اشتراك مؤكد الدفع، وتُوزع بالتساوي على الأطباء النشطين المرتبطين بالمريض. إضافة طبيب إضافي للمريض تزيد قيمة اشتراكه +50% لكل طبيب فوق الأول.'
-              : 'Commission is computed from each confirmed paid subscription and split evenly across the patient’s active doctors. Each extra doctor beyond the first adds +50% to the patient’s subscription price.'}
+              ? 'تُحسب عمولة كل طبيب بشكل مستقل من سعر الباقة الأساسية للطبيب الواحد فقط (وليس من إجمالي الباقة المشتركة أو فرق الترقية). إضافة طبيب إضافي تزيد اشتراك المريض +50% من الباقة الأساسية لكل طبيب فوق الأول.'
+              : 'Each doctor’s commission is calculated independently from the single-doctor base plan price (never from the combined multi-doctor total or upgrade surcharge). Each extra doctor adds +50% of the base plan to the patient’s subscription.'}
           </p>
         </div>
 
@@ -279,6 +279,7 @@ export function AdminCommissionsPanel({
               rateDrafts[cfg.country] !== undefined
                 ? rateDrafts[cfg.country]!
                 : String(cfg.doctorCommissionPct ?? DEFAULT_DOCTOR_COMMISSION_PCT);
+            const numericRate = Number(currentVal);
             return (
               <div
                 key={cfg.country}
@@ -312,6 +313,13 @@ export function AdminCommissionsPanel({
                     <span>{locale === 'ar' ? 'حفظ' : 'Save'}</span>
                   </Button>
                 </div>
+                {Number.isFinite(numericRate) && numericRate > 50 && (
+                  <p className="text-[11px] text-[var(--warm)] leading-snug">
+                    {locale === 'ar'
+                      ? 'تنبيه: نسبة فوق 50% تتجاوز الزيادة الإضافية للطبيب الثاني (+50%).'
+                      : 'Warning: above 50% exceeds the +50% surcharge paid for each extra doctor.'}
+                  </p>
+                )}
               </div>
             );
           })}
@@ -551,7 +559,7 @@ export function AdminCommissionsPanel({
                   <th className="py-2 pe-3 text-start font-medium">{locale === 'ar' ? 'الطبيب' : 'Doctor'}</th>
                   <th className="py-2 pe-3 text-start font-medium">{locale === 'ar' ? 'الدور' : 'Role'}</th>
                   <th className="py-2 pe-3 text-start font-medium">{locale === 'ar' ? 'المريض' : 'Patient'}</th>
-                  <th className="py-2 pe-3 text-start font-medium">{locale === 'ar' ? 'الاشتراك' : 'Payment'}</th>
+                  <th className="py-2 pe-3 text-start font-medium">{locale === 'ar' ? 'الباقة الأساسية' : 'Base Plan'}</th>
                   <th className="py-2 pe-3 text-start font-medium">{locale === 'ar' ? 'العمولة' : 'Commission'}</th>
                   <th className="py-2 text-start font-medium">{locale === 'ar' ? 'الحالة' : 'Status'}</th>
                 </tr>
@@ -568,7 +576,7 @@ export function AdminCommissionsPanel({
                     </td>
                     <td className="py-2.5 pe-3 whitespace-nowrap">{c.patientName}</td>
                     <td className="py-2.5 pe-3 tabular-nums whitespace-nowrap">
-                      {c.paymentAmount.toLocaleString()} {c.currency}
+                      {(c.allocatedAmount || c.baseAmount).toLocaleString()} {c.currency}
                     </td>
                     <td className="py-2.5 pe-3 font-bold tabular-nums whitespace-nowrap">
                       {c.commissionAmount.toLocaleString()} {c.currency} ({c.commissionRatePct}%)

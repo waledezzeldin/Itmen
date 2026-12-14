@@ -81,9 +81,11 @@ import {
   summarizeAllMedicationsAdherence,
 } from '../shared/medications';
 import {
+  calculateDoctorUpgradePricing,
   calculateMultiDoctorPricing,
   DOCTOR_ROLE_LABELS,
   DOCTOR_ROLES,
+  evaluateDoctorSlotAccess,
   getDoctorRoleLabel,
   resolveDoctorRole,
 } from '../shared/careTeam';
@@ -94,6 +96,7 @@ import {
   createAlertAndNotifyRelatives,
   createInviteCode,
   deleteMyAccountData,
+  getInviteByCode,
   getMySubscription,
   listMedicationLogs,
   listMedications,
@@ -260,6 +263,10 @@ export function PatientPortal({
   const [payMethod, setPayMethod] = useState<Exclude<PaymentMethod, 'admin_manual'>>('instapay');
   const [payReference, setPayReference] = useState('');
   const [submittingPayment, setSubmittingPayment] = useState(false);
+  const [upgradeDoctorTarget, setUpgradeDoctorTarget] = useState<number>(2);
+  const [upgradeModeActive, setUpgradeModeActive] = useState<boolean>(false);
+  const [pendingUpgradeInviteCode, setPendingUpgradeInviteCode] = useState<string>('');
+  const [planDoctorCount, setPlanDoctorCount] = useState<number>(1);
 
   const loadBilling = useCallback(async () => {
     try {
@@ -309,6 +316,50 @@ export function PatientPortal({
   const activeRelatives = linksAsSubject.filter((l) => l.type === 'relative' && l.status === 'active');
   const pendingLinks = linksAsSubject.filter((l) => l.status === 'pending');
   const openRelativeNotices = relativeAlerts.filter((n) => n.status === 'sent');
+
+  const isSubscriptionActiveNow =
+    mySubscription?.status === 'active' && Date.parse(mySubscription.expiresAt) > Date.now();
+
+  const doctorSlotAccess = useMemo(
+    () =>
+      evaluateDoctorSlotAccess({
+        activeDoctorCount: activeDoctors.length,
+        hasActiveSubscription: isSubscriptionActiveNow,
+        subscriptionDoctorSlots: mySubscription?.doctorSlots,
+      }),
+    [activeDoctors.length, isSubscriptionActiveNow, mySubscription?.doctorSlots]
+  );
+
+  const routeToDoctorUpgrade = (reasonInviteCode?: string) => {
+    if (doctorSlotAccess.atHardLimit) {
+      showToast(
+        locale === 'ar'
+          ? 'وصلت للحد الأقصى (10 أطباء/معالجين)'
+          : 'Maximum of 10 doctors/therapists reached'
+      );
+      return;
+    }
+    if (reasonInviteCode) setPendingUpgradeInviteCode(reasonInviteCode);
+    const suggested = doctorSlotAccess.suggestedTargetSlots;
+    setUpgradeDoctorTarget(suggested);
+    setPlanDoctorCount(suggested);
+    if (isSubscriptionActiveNow && mySubscription) {
+      setSelectedPlanId(mySubscription.planId);
+      setUpgradeModeActive(true);
+    } else {
+      setUpgradeModeActive(false);
+    }
+    showToast(
+      isSubscriptionActiveNow
+        ? locale === 'ar'
+          ? `باقتك الحالية تشمل ${doctorSlotAccess.allowedSlots} طبيب فقط — قم بالترقية ودفع الفرق لإضافة الطبيب رقم ${suggested}`
+          : `Your active plan includes ${doctorSlotAccess.allowedSlots} doctor slot(s) — pay the difference to add doctor #${suggested}`
+        : locale === 'ar'
+        ? `لإضافة أكثر من طبيب، اختر باقة لـ ${suggested} أطباء`
+        : `To add more than one doctor, choose a plan for ${suggested} doctors`
+    );
+    setSubMode('subscription');
+  };
 
   const entitlement = useMemo(
     () =>
@@ -1212,6 +1263,10 @@ export function PatientPortal({
               type="button"
               disabled={!canAddDoctor}
               onClick={() => {
+                if (doctorSlotAccess.needsUpgrade) {
+                  routeToDoctorUpgrade();
+                  return;
+                }
                 setInviteTargetType('doctor');
                 setInviteDoctorRole(hasActivePrescriber ? 'psychologist' : 'psychiatrist');
               }}
@@ -1311,6 +1366,10 @@ export function PatientPortal({
             variant="primary"
             className="w-full"
             onClick={async () => {
+              if (inviteTargetType === 'doctor' && doctorSlotAccess.needsUpgrade) {
+                routeToDoctorUpgrade();
+                return;
+              }
               const inv = await createInviteCode({
                 creatorUid: subject.uid,
                 creatorName: profile.displayName,
@@ -1529,21 +1588,52 @@ export function PatientPortal({
   // ─── Sub-screens: Subscription & Billing ──────────────────────────────────
   if (subMode === 'subscription') {
     const selectedPlan = billingPlans.find((p) => p.id === selectedPlanId) || billingPlans[0];
-    const hasPendingRequest = myPayments.some((p) => p.status === 'pending');
-    const isSubActive =
-      mySubscription?.status === 'active' && Date.parse(mySubscription.expiresAt) > Date.now();
+    const hasPendingRequest = myPayments.some(
+      (p) => p.status === 'pending' && p.paymentKind !== 'upgrade_doctor_slot'
+    );
+    const pendingUpgradePayment = myPayments.find(
+      (p) => p.status === 'pending' && p.paymentKind === 'upgrade_doctor_slot'
+    );
+    const isSubActive = isSubscriptionActiveNow;
+    const currentSlots = isSubActive
+      ? Math.max(1, Math.min(10, Math.floor(mySubscription?.doctorSlots ?? 1)))
+      : 1;
+    const effectiveNewDoctorCount = Math.min(
+      10,
+      Math.max(1, activeDoctors.length, planDoctorCount)
+    );
+    const upgradePlan = isSubActive && mySubscription
+      ? billingPlans.find((p) => p.id === mySubscription.planId) || billingPlans[0]
+      : undefined;
+    const safeUpgradeTarget = Math.min(
+      10,
+      Math.max(currentSlots + 1, upgradeDoctorTarget)
+    );
+    const upgradePricing =
+      upgradePlan && currentSlots < 10
+        ? calculateDoctorUpgradePricing(upgradePlan.amount, currentSlots, safeUpgradeTarget)
+        : null;
 
     return (
       <div className="max-w-lg mx-auto space-y-5 pb-12">
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() => setSubMode('main')}
+            onClick={() => {
+              setUpgradeModeActive(false);
+              setSubMode('main');
+            }}
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-[var(--primary-soft)]/50 cursor-pointer"
           >
             <BackIcon locale={locale} />
           </button>
-          <h2 className="text-2xl font-bold">{t(locale, 'S31_subscription')}</h2>
+          <h2 className="text-2xl font-bold">
+            {upgradeModeActive && isSubActive
+              ? locale === 'ar'
+                ? 'ترقية عدد الأطباء'
+                : 'Upgrade Doctor Slots'
+              : t(locale, 'S31_subscription')}
+          </h2>
         </div>
 
         <Card
@@ -1568,6 +1658,16 @@ export function PatientPortal({
                 {locale === 'ar' ? 'شهر' : 'mo'} · {mySubscription.amountPaid} {mySubscription.currency} ·{' '}
                 {locale === 'ar' ? 'ينتهي في' : 'expires'}{' '}
                 {new Date(mySubscription.expiresAt).toLocaleDateString()}
+              </div>
+              <div className="text-xs font-medium text-[var(--ink)] pt-1">
+                {locale === 'ar'
+                  ? `الأطباء المستخدمون: ${activeDoctors.length} من ${currentSlots} مقعد مدفوع`
+                  : `Doctor slots used: ${activeDoctors.length} of ${currentSlots} paid slot${currentSlots > 1 ? 's' : ''}`}
+                {doctorSlotAccess.remainingSlots > 0
+                  ? locale === 'ar'
+                    ? ` · لديك ${doctorSlotAccess.remainingSlots} مقعد متاح لإضافة طبيب بدون رسوم إضافية`
+                    : ` · ${doctorSlotAccess.remainingSlots} paid slot ready to add a doctor`
+                  : ''}
               </div>
             </>
           ) : entitlement.isDoctorFreeTier ? (
@@ -1606,11 +1706,228 @@ export function PatientPortal({
           </p>
         </Card>
 
+        {/* Active Subscription: Upgrade Doctor Slots by Paying the Difference Only */}
+        {isSubActive && mySubscription && upgradePlan && upgradePricing && (
+          <Card
+            className={`space-y-4 ${
+              upgradeModeActive
+                ? 'border-[var(--primary)] bg-[var(--primary-soft)]/20'
+                : 'border-[var(--sky)]/40'
+            }`}
+          >
+            <div className="space-y-1">
+              <h3 className="font-bold text-lg text-[var(--ink)]">
+                {locale === 'ar'
+                  ? 'ترقية الباقة لإضافة طبيب أو معالج (ادفع الفرق فقط)'
+                  : 'Upgrade to Add Another Doctor (Pay Difference Only)'}
+              </h3>
+              <p className="text-xs text-[var(--mute)] leading-relaxed">
+                {locale === 'ar'
+                  ? `باقتك الحالية (${upgradePlan.nameAr}) تشمل ${currentSlots} طبيب. يمكنك رفع الحد الآن ودفع فرق السعر فقط (+50% من سعر الباقة الأساسية لكل طبيب إضافي) مع الاحتفاظ بنفس تاريخ الانتهاء.`
+                  : `Your current plan (${upgradePlan.nameEn}) covers ${currentSlots} doctor(s). Upgrade now by paying only the difference (+50% of the single-doctor base plan per extra doctor) while keeping your current expiry date.`}
+              </p>
+            </div>
+
+            {pendingUpgradeInviteCode && (
+              <div className="p-3 rounded-[12px] bg-[var(--warm-soft)]/45 border border-[var(--warm)]/30 text-xs text-[var(--ink-2)]">
+                {locale === 'ar'
+                  ? `كود الدعوة (${pendingUpgradeInviteCode}) محفوظ لك — بعد تفعيل الترقية ادخل الكود من تبويب «دايرتي» لإضافة الطبيب مباشرة.`
+                  : `Invite code (${pendingUpgradeInviteCode}) was not consumed — once your upgrade is approved, enter it in Circle to finish linking.`}
+              </div>
+            )}
+
+            {pendingUpgradePayment ? (
+              <div className="p-3.5 rounded-[12px] bg-[var(--warm-soft)]/50 border border-[var(--warm)]/35 text-sm space-y-1">
+                <div className="font-semibold text-[var(--ink)]">
+                  {locale === 'ar'
+                    ? `طلب ترقية قيد المراجعة (${pendingUpgradePayment.previousDoctorCount ?? currentSlots} ← ${pendingUpgradePayment.doctorCount ?? safeUpgradeTarget} أطباء)`
+                    : `Upgrade request pending review (${pendingUpgradePayment.previousDoctorCount ?? currentSlots} → ${pendingUpgradePayment.doctorCount ?? safeUpgradeTarget} doctors)`}
+                </div>
+                <div className="text-xs text-[var(--ink-2)] font-code tabular-nums">
+                  {pendingUpgradePayment.amount} {pendingUpgradePayment.currency} · {pendingUpgradePayment.method}
+                  {pendingUpgradePayment.referenceCode ? ` · ${pendingUpgradePayment.referenceCode}` : ''}
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <label className="block text-xs font-medium text-[var(--mute)]">
+                    {locale === 'ar' ? 'إجمالي الأطباء المطلوب' : 'Total doctor slots needed'}
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {Array.from(
+                      { length: Math.min(4, 10 - currentSlots) },
+                      (_, i) => currentSlots + 1 + i
+                    ).map((countOption) => {
+                      const activeOpt = safeUpgradeTarget === countOption;
+                      const optPricing = calculateDoctorUpgradePricing(
+                        upgradePlan.amount,
+                        currentSlots,
+                        countOption
+                      );
+                      return (
+                        <button
+                          key={countOption}
+                          type="button"
+                          onClick={() => setUpgradeDoctorTarget(countOption)}
+                          className={`flex-1 min-w-[96px] p-2.5 rounded-[12px] border text-center cursor-pointer transition-colors ${
+                            activeOpt
+                              ? 'border-[var(--primary)] bg-[var(--primary-soft)] text-[var(--primary)] font-bold'
+                              : 'border-[var(--line)] bg-[var(--bg)] text-[var(--ink-2)]'
+                          }`}
+                        >
+                          <div className="text-sm tabular-nums">
+                            {countOption} {locale === 'ar' ? 'أطباء' : 'doctors'}
+                          </div>
+                          <div className="text-[11px] font-code tabular-nums mt-0.5">
+                            +{optPricing.differenceAmount} {upgradePlan.currency}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-[12px] bg-[var(--bg)] border border-[var(--line)] text-xs space-y-1.5">
+                  <div className="flex justify-between text-[var(--ink-2)] tabular-nums">
+                    <span>
+                      {locale === 'ar'
+                        ? `قيمة الباقة الحالية (${upgradePricing.currentDoctorCount} طبيب):`
+                        : `Current plan value (${upgradePricing.currentDoctorCount} doctor${upgradePricing.currentDoctorCount > 1 ? 's' : ''}):`}
+                    </span>
+                    <span>{upgradePricing.currentPlanTotal} {upgradePlan.currency}</span>
+                  </div>
+                  <div className="flex justify-between text-[var(--ink-2)] tabular-nums">
+                    <span>
+                      {locale === 'ar'
+                        ? `قيمة الباقة بعد الترقية (${upgradePricing.targetDoctorCount} أطباء):`
+                        : `Upgraded plan value (${upgradePricing.targetDoctorCount} doctors):`}
+                    </span>
+                    <span>{upgradePricing.targetPlanTotal} {upgradePlan.currency}</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-sm text-[var(--primary)] border-t border-[var(--line)] pt-2 tabular-nums">
+                    <span>
+                      {locale === 'ar'
+                        ? `الفرق المطلوب دفعه الآن (+${upgradePricing.addedDoctors} طبيب):`
+                        : `Difference due now (+${upgradePricing.addedDoctors} slot${upgradePricing.addedDoctors > 1 ? 's' : ''}):`}
+                    </span>
+                    <span>{upgradePricing.differenceAmount} {upgradePlan.currency}</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs text-[var(--mute)] mb-1">
+                      {locale === 'ar' ? 'وسيلة الدفع' : 'Payment Method'}
+                    </label>
+                    <select
+                      value={payMethod}
+                      onChange={(e) =>
+                        setPayMethod(e.target.value as Exclude<PaymentMethod, 'admin_manual'>)
+                      }
+                      className="w-full min-h-[44px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+                    >
+                      <option value="instapay">InstaPay</option>
+                      <option value="bank_transfer">
+                        {locale === 'ar' ? 'تحويل بنكي' : 'Bank Transfer'}
+                      </option>
+                      <option value="card">{locale === 'ar' ? 'بطاقة بنكية' : 'Card'}</option>
+                      <option value="cash">{locale === 'ar' ? 'نقدي بالعيادة' : 'Clinic Cash'}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[var(--mute)] mb-1">
+                      {locale === 'ar' ? 'رقم المرجع (اختياري)' : 'Reference (optional)'}
+                    </label>
+                    <input
+                      type="text"
+                      value={payReference}
+                      onChange={(e) => setPayReference(e.target.value)}
+                      placeholder="TXN-1234"
+                      className="w-full min-h-[44px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] font-code text-sm"
+                    />
+                  </div>
+                </div>
+
+                <Button
+                  variant="primary"
+                  className="w-full"
+                  disabled={submittingPayment}
+                  onClick={async () => {
+                    setSubmittingPayment(true);
+                    try {
+                      await submitPatientPaymentRequest({
+                        patientUid: profile.uid,
+                        patientName: profile.displayName,
+                        plan: upgradePlan,
+                        paymentKind: 'upgrade_doctor_slot',
+                        previousDoctorCount: upgradePricing.currentDoctorCount,
+                        doctorCount: upgradePricing.targetDoctorCount,
+                        baseAmount: upgradePricing.baseAmount,
+                        surchargeAmount: upgradePricing.differenceAmount,
+                        totalAmount: upgradePricing.differenceAmount,
+                        method: payMethod,
+                        referenceCode: payReference,
+                      });
+                      setPayReference('');
+                      showToast(
+                        locale === 'ar'
+                          ? 'تم إرسال طلب ترقية عدد الأطباء للمراجعة'
+                          : 'Doctor slot upgrade request submitted'
+                      );
+                      await loadBilling();
+                    } finally {
+                      setSubmittingPayment(false);
+                    }
+                  }}
+                >
+                  <CreditCard className="w-4 h-4" strokeWidth={1.75} />
+                  <span>
+                    {submittingPayment
+                      ? t(locale, 'loading')
+                      : locale === 'ar'
+                      ? `طلب الترقية ودفع الفرق (${upgradePricing.differenceAmount} ${upgradePlan.currency})`
+                      : `Request Upgrade (${upgradePricing.differenceAmount} ${upgradePlan.currency} diff)`}
+                  </span>
+                </Button>
+              </>
+            )}
+          </Card>
+        )}
+
         {/* Admin-Defined Plans */}
         <Card className="space-y-4">
-          <h3 className="font-semibold text-lg">
-            {locale === 'ar' ? 'الباقات المتاحة' : 'Available Subscription Plans'}
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold text-lg">
+              {isSubActive
+                ? locale === 'ar'
+                  ? 'تجديد أو تغيير الباقة'
+                  : 'Renew or Change Plan'
+                : locale === 'ar'
+                ? 'الباقات المتاحة'
+                : 'Available Subscription Plans'}
+            </h3>
+            <div className="flex items-center gap-2 text-xs">
+              <label htmlFor="plan-doctor-count" className="text-[var(--mute)]">
+                {locale === 'ar' ? 'عدد الأطباء:' : 'Doctors:'}
+              </label>
+              <select
+                id="plan-doctor-count"
+                value={effectiveNewDoctorCount}
+                onChange={(e) => setPlanDoctorCount(Number(e.target.value))}
+                className="min-h-[34px] px-2.5 rounded-[8px] border border-[var(--line)] bg-[var(--bg)] font-semibold tabular-nums"
+              >
+                {Array.from(
+                  { length: 10 - Math.max(1, activeDoctors.length) + 1 },
+                  (_, i) => Math.max(1, activeDoctors.length) + i
+                ).map((cnt) => (
+                  <option key={cnt} value={cnt}>
+                    {cnt}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
 
           {billingPlans.length === 0 ? (
             <p className="text-sm text-[var(--mute)]">
@@ -1623,7 +1940,7 @@ export function PatientPortal({
               <div className="space-y-2.5">
                 {billingPlans.map((plan) => {
                   const selected = selectedPlan?.id === plan.id;
-                  const pricing = calculateMultiDoctorPricing(plan.amount, activeDoctors.length);
+                  const pricing = calculateMultiDoctorPricing(plan.amount, effectiveNewDoctorCount);
                   const perMonth = (pricing.totalAmount / Math.max(1, plan.durationMonths)).toFixed(1);
                   return (
                     <button
@@ -1671,7 +1988,7 @@ export function PatientPortal({
               </div>
 
               {selectedPlan && (() => {
-                const activePricing = calculateMultiDoctorPricing(selectedPlan.amount, activeDoctors.length);
+                const activePricing = calculateMultiDoctorPricing(selectedPlan.amount, effectiveNewDoctorCount);
                 return (
                 <div className="space-y-3 pt-3 border-t border-[var(--line)]">
                   {activePricing.extraDoctors > 0 && (
@@ -1744,6 +2061,7 @@ export function PatientPortal({
                           patientUid: profile.uid,
                           patientName: profile.displayName,
                           plan: selectedPlan,
+                          paymentKind: 'subscription',
                           doctorCount: activePricing.doctorCount,
                           baseAmount: activePricing.baseAmount,
                           surchargeAmount: activePricing.surchargeAmount,
@@ -1786,7 +2104,13 @@ export function PatientPortal({
               {myPayments.map((p) => (
                 <div key={p.id} className="py-2.5 flex items-center justify-between gap-2">
                   <div>
-                    <div className="font-medium">{p.planName}</div>
+                    <div className="font-medium">
+                      {p.paymentKind === 'upgrade_doctor_slot'
+                        ? locale === 'ar'
+                          ? `ترقية عدد الأطباء (${p.previousDoctorCount ?? 1} ← ${p.doctorCount ?? 2})`
+                          : `Doctor Slot Upgrade (${p.previousDoctorCount ?? 1} → ${p.doctorCount ?? 2})`
+                        : p.planName}
+                    </div>
                     <div className="text-xs text-[var(--mute)] font-code tabular-nums">
                       {p.amount} {p.currency} · {p.method}
                       {p.referenceCode ? ` · ${p.referenceCode}` : ''}
@@ -2363,6 +2687,10 @@ export function PatientPortal({
                         variant="primary"
                         className="flex-1"
                         onClick={async () => {
+                          if (pl.type === 'doctor' && doctorSlotAccess.needsUpgrade) {
+                            routeToDoctorUpgrade();
+                            return;
+                          }
                           await confirmLinkInvite(subject.uid, pl, true, linksAsSubject);
                           notifyEvent({ type: 'circle_joined', linkId: pl.id });
                           showToast(locale === 'ar' ? `${pl.memberName} بقى في دايرتك` : `${pl.memberName} added`);
@@ -2658,12 +2986,24 @@ export function PatientPortal({
                   setJoinError('');
                   setJoinSuccess('');
                   try {
+                    const peek = await getInviteByCode(joinCodeInput);
+                    if (
+                      peek &&
+                      peek.status === 'open' &&
+                      peek.creatorRole === 'doctor' &&
+                      peek.creatorUid !== profile.uid &&
+                      doctorSlotAccess.needsUpgrade
+                    ) {
+                      routeToDoctorUpgrade(peek.code);
+                      return;
+                    }
                     const inv = await acceptInviteCode({
                       code: joinCodeInput,
                       acceptorUid: profile.uid,
                       acceptorName: profile.displayName,
                     });
                     setJoinCodeInput('');
+                    setPendingUpgradeInviteCode('');
                     setJoinSuccess(
                       locale === 'ar'
                         ? `تم قبول دعوة ${inv.creatorName} بنجاح`
@@ -2743,6 +3083,10 @@ export function PatientPortal({
             })}
             <Card
               onClick={() => {
+                if (doctorSlotAccess.needsUpgrade) {
+                  routeToDoctorUpgrade();
+                  return;
+                }
                 setInviteTargetType('doctor');
                 setInviteDoctorRole(hasActivePrescriber ? 'psychologist' : 'psychiatrist');
                 setSubMode('add_circle');
@@ -2753,15 +3097,23 @@ export function PatientPortal({
                 +{' '}
                 {activeDoctors.length === 0
                   ? t(locale, 'S22_addDoctor')
+                  : doctorSlotAccess.needsUpgrade
+                  ? locale === 'ar'
+                    ? 'ترقية الباقة لإضافة طبيب أو معالج آخر'
+                    : 'Upgrade plan to add another doctor'
                   : locale === 'ar'
                   ? 'إضافة طبيب أو معالج آخر'
                   : 'Add another doctor or therapist'}
               </div>
               {activeDoctors.length >= 1 && (
                 <div className="text-[11px] font-normal text-[var(--mute)]">
-                  {locale === 'ar'
-                    ? 'إضافة طبيب إضافي تزيد الاشتراك +50% لكل طبيب فوق الأول'
-                    : 'Each extra doctor adds +50% to your subscription price'}
+                  {doctorSlotAccess.needsUpgrade
+                    ? locale === 'ar'
+                      ? `مستخدم ${activeDoctors.length} من ${doctorSlotAccess.allowedSlots} — ادفع فرق السعر فقط (+50% من الباقة الأساسية)`
+                      : `Using ${activeDoctors.length} of ${doctorSlotAccess.allowedSlots} slot(s) — pay only the difference (+50% of base plan)`
+                    : locale === 'ar'
+                    ? `لديك ${doctorSlotAccess.remainingSlots} مقعد متاح في باقتك الحالية`
+                    : `${doctorSlotAccess.remainingSlots} paid slot(s) available on your current plan`}
                 </div>
               )}
             </Card>

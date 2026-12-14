@@ -456,13 +456,17 @@ service cloud.firestore {
 
     function isValidPatientSubscription(data) {
       return data.keys().hasAll(['subjectUid', 'patientName', 'planId', 'planName', 'durationMonths', 'amountPaid', 'currency', 'status', 'startedAt', 'expiresAt', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['subjectUid', 'patientName', 'planId', 'planName', 'durationMonths', 'amountPaid', 'currency', 'status', 'startedAt', 'expiresAt', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['subjectUid', 'patientName', 'planId', 'planName', 'durationMonths', 'amountPaid', 'baseAmount', 'doctorSlots', 'cyclePaymentId', 'commissionedDoctorUids', 'currency', 'status', 'startedAt', 'expiresAt', 'updatedBy', 'createdAt', 'updatedAt']) &&
         isValidId(data.subjectUid) &&
         data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 80 &&
         isValidId(data.planId) &&
         data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 100 &&
         data.durationMonths is int && data.durationMonths >= 1 && data.durationMonths <= 60 &&
         data.amountPaid is number && data.amountPaid >= 0 && data.amountPaid <= 1000000 &&
+        (!('baseAmount' in data) || (data.baseAmount is number && data.baseAmount >= 0 && data.baseAmount <= 1000000)) &&
+        (!('doctorSlots' in data) || (data.doctorSlots is int && data.doctorSlots >= 1 && data.doctorSlots <= 10)) &&
+        (!('cyclePaymentId' in data) || isValidId(data.cyclePaymentId)) &&
+        (!('commissionedDoctorUids' in data) || (data.commissionedDoctorUids is list && data.commissionedDoctorUids.size() <= 10)) &&
         data.currency in ['EGP', 'AED', 'SAR', 'USD'] &&
         data.status in ['pending', 'active', 'expired', 'cancelled'] &&
         data.startedAt is string && data.startedAt.size() >= 10 && data.startedAt.size() <= 40 &&
@@ -474,13 +478,15 @@ service cloud.firestore {
 
     function isValidPaymentRecord(data) {
       return data.keys().hasAll(['id', 'patientUid', 'patientName', 'planId', 'planName', 'durationMonths', 'amount', 'currency', 'method', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'patientUid', 'patientName', 'planId', 'planName', 'durationMonths', 'baseAmount', 'surchargeAmount', 'doctorCount', 'amount', 'currency', 'method', 'referenceCode', 'status', 'reviewedBy', 'note', 'paidAt', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'patientUid', 'patientName', 'planId', 'planName', 'durationMonths', 'paymentKind', 'previousDoctorCount', 'baseAmount', 'surchargeAmount', 'doctorCount', 'amount', 'currency', 'method', 'referenceCode', 'status', 'reviewedBy', 'note', 'paidAt', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
         isValidId(data.patientUid) &&
         data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 80 &&
         isValidId(data.planId) &&
         data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 100 &&
         data.durationMonths is int && data.durationMonths >= 1 && data.durationMonths <= 60 &&
+        (!('paymentKind' in data) || data.paymentKind in ['subscription', 'upgrade_doctor_slot']) &&
+        (!('previousDoctorCount' in data) || (data.previousDoctorCount is int && data.previousDoctorCount >= 1 && data.previousDoctorCount <= 10)) &&
         (!('baseAmount' in data) || (data.baseAmount is number && data.baseAmount >= 0 && data.baseAmount <= 1000000)) &&
         (!('surchargeAmount' in data) || (data.surchargeAmount is number && data.surchargeAmount >= 0 && data.surchargeAmount <= 1000000)) &&
         (!('doctorCount' in data) || (data.doctorCount is int && data.doctorCount >= 1 && data.doctorCount <= 10)) &&
@@ -1145,12 +1151,31 @@ service cloud.firestore {
             incoming().get('doctorCount', 1) is int &&
             incoming().get('doctorCount', 1) >= 1 &&
             incoming().get('doctorCount', 1) <= 10 &&
-            (!('baseAmount' in incoming()) || incoming().baseAmount == get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount) &&
-            (!('surchargeAmount' in incoming()) || incoming().surchargeAmount == math.round(get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount * (incoming().get('doctorCount', 1) - 1) * 0.5)) &&
-            incoming().amount == get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount +
-              math.round(get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount * (incoming().get('doctorCount', 1) - 1) * 0.5) &&
             incoming().durationMonths == get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.durationMonths &&
-            incoming().currency == get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.currency
+            incoming().currency == get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.currency &&
+            (
+              (
+                incoming().get('paymentKind', 'subscription') == 'subscription' &&
+                (!('baseAmount' in incoming()) || incoming().baseAmount == get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount) &&
+                (!('surchargeAmount' in incoming()) || incoming().surchargeAmount == math.round(get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount * (incoming().get('doctorCount', 1) - 1) * 0.5)) &&
+                incoming().amount == get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount +
+                  math.round(get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount * (incoming().get('doctorCount', 1) - 1) * 0.5)
+              ) || (
+                incoming().get('paymentKind', 'subscription') == 'upgrade_doctor_slot' &&
+                exists(/databases/$(database)/documents/patientSubscriptions/$(request.auth.uid)) &&
+                get(/databases/$(database)/documents/patientSubscriptions/$(request.auth.uid)).data.status == 'active' &&
+                incoming().planId == get(/databases/$(database)/documents/patientSubscriptions/$(request.auth.uid)).data.planId &&
+                incoming().previousDoctorCount is int &&
+                incoming().previousDoctorCount == get(/databases/$(database)/documents/patientSubscriptions/$(request.auth.uid)).data.get('doctorSlots', 1) &&
+                incoming().doctorCount > incoming().previousDoctorCount &&
+                incoming().baseAmount == get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount &&
+                incoming().surchargeAmount ==
+                  math.round(get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount * (incoming().doctorCount - 1) * 0.5) -
+                  math.round(get(/databases/$(database)/documents/subscriptionPlans/$(incoming().planId)).data.amount * (incoming().previousDoctorCount - 1) * 0.5) &&
+                incoming().amount == incoming().surchargeAmount &&
+                incoming().amount > 0
+              )
+            )
           )
         );
       allow update: if isValidId(paymentId) && isAdmin() && isValidPaymentRecord(incoming()) &&

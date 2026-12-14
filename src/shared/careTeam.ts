@@ -155,6 +155,86 @@ export function calculateMultiDoctorPricing(
   };
 }
 
+export interface DoctorUpgradePricing {
+  baseAmount: number;
+  currentDoctorCount: number;
+  targetDoctorCount: number;
+  addedDoctors: number;
+  currentPlanTotal: number;
+  targetPlanTotal: number;
+  differenceAmount: number;
+  surchargePctAdded: number;
+}
+
+/**
+ * Computes the price difference when upgrading an active subscription from
+ * `currentDoctorCount` slots to `targetDoctorCount` slots on the same base plan.
+ */
+export function calculateDoctorUpgradePricing(
+  baseAmount: number,
+  currentDoctorCount: number,
+  targetDoctorCount: number
+): DoctorUpgradePricing {
+  const safeCurrent = Math.max(1, Math.min(10, Math.floor(Number(currentDoctorCount) || 1)));
+  const safeTarget = Math.max(
+    safeCurrent,
+    Math.min(10, Math.floor(Number(targetDoctorCount) || safeCurrent))
+  );
+  const currentPricing = calculateMultiDoctorPricing(baseAmount, safeCurrent);
+  const targetPricing = calculateMultiDoctorPricing(baseAmount, safeTarget);
+  const addedDoctors = safeTarget - safeCurrent;
+  return {
+    baseAmount: currentPricing.baseAmount,
+    currentDoctorCount: safeCurrent,
+    targetDoctorCount: safeTarget,
+    addedDoctors,
+    currentPlanTotal: currentPricing.totalAmount,
+    targetPlanTotal: targetPricing.totalAmount,
+    differenceAmount: Math.max(0, roundMoney(targetPricing.totalAmount - currentPricing.totalAmount)),
+    surchargePctAdded: addedDoctors * 50,
+  };
+}
+
+export interface DoctorSlotAccess {
+  hasActiveSubscription: boolean;
+  allowedSlots: number;
+  activeDoctorCount: number;
+  remainingSlots: number;
+  needsUpgrade: boolean;
+  suggestedTargetSlots: number;
+  atHardLimit: boolean;
+}
+
+/**
+ * Determines whether a patient can add another doctor immediately or must be
+ * routed to subscribe / upgrade their doctor slots first.
+ * - Active subscription: allowed up to `subscription.doctorSlots` (legacy default: 1).
+ * - No active subscription (e.g. free trial): 1st doctor allowed; 2nd+ requires subscribing.
+ */
+export function evaluateDoctorSlotAccess(params: {
+  activeDoctorCount: number;
+  hasActiveSubscription: boolean;
+  subscriptionDoctorSlots?: number | null;
+}): DoctorSlotAccess {
+  const activeDoctorCount = Math.max(0, Math.floor(Number(params.activeDoctorCount) || 0));
+  const allowedSlots = params.hasActiveSubscription
+    ? Math.max(1, Math.min(10, Math.floor(Number(params.subscriptionDoctorSlots) || 1)))
+    : 1;
+  const atHardLimit = activeDoctorCount >= 10;
+  const remainingSlots = Math.max(0, allowedSlots - activeDoctorCount);
+  const needsUpgrade = !atHardLimit && activeDoctorCount >= allowedSlots;
+  const suggestedTargetSlots = Math.min(10, Math.max(allowedSlots + 1, activeDoctorCount + 1));
+  return {
+    hasActiveSubscription: params.hasActiveSubscription,
+    allowedSlots,
+    activeDoctorCount,
+    remainingSlots,
+    needsUpgrade,
+    suggestedTargetSlots,
+    atHardLimit,
+  };
+}
+
 export function roundMoney(value: number): number {
   return Math.round((Number(value) || 0) * 100) / 100;
 }
@@ -185,11 +265,13 @@ export interface ComputedDoctorCommission {
 }
 
 /**
- * Computes deterministic, exact commission rows for every active linked doctor
- * when a patient's subscription payment is marked paid.
+ * Computes commission rows based on the **single-doctor base plan price** (`baseAmount`),
+ * NOT the combined multi-doctor total. Each eligible doctor earns
+ * `roundMoney(baseAmount * commissionRatePct / 100)` independently so adding a second
+ * or third doctor never reduces an existing doctor's commission.
  *
- * Payment total is split evenly across the active doctors (any rounding remainder cent
- * goes to the psychiatrist first, else the first link in list order).
+ * `excludeDoctorUids` prevents double-paying doctors who were already credited during
+ * the same subscription cycle (e.g. when a patient upgrades from 1 to 2 doctor slots).
  */
 export function calculateDoctorCommissions(params: {
   payment: Pick<
@@ -206,64 +288,64 @@ export function calculateDoctorCommissions(params: {
   >;
   activeDoctorLinks: CareLink[];
   commissionRatePct?: number;
+  excludeDoctorUids?: string[];
+  maxDoctors?: number;
 }): ComputedDoctorCommission[] {
   const { payment, activeDoctorLinks } = params;
-  const activeOnly = activeDoctorLinks.filter(
-    (l) => l.type === 'doctor' && l.status === 'active'
+  const excluded = new Set(params.excludeDoctorUids ?? []);
+  const eligible = activeDoctorLinks.filter(
+    (l) => l.type === 'doctor' && l.status === 'active' && !excluded.has(l.memberUid)
   );
   const paymentAmount = roundMoney(payment.amount);
-  if (activeOnly.length === 0 || paymentAmount <= 0) return [];
+  const baseAmount =
+    typeof payment.baseAmount === 'number' && payment.baseAmount > 0
+      ? roundMoney(payment.baseAmount)
+      : paymentAmount;
+  if (eligible.length === 0 || baseAmount <= 0) return [];
 
   const rate = clampCommissionPct(params.commissionRatePct);
   if (rate <= 0) return [];
 
-  // Put psychiatrist first so any single rounding cent goes consistently to them.
-  const ordered = [...activeOnly].sort((a, b) => {
+  // Put psychiatrist first for deterministic ordering.
+  const ordered = [...eligible].sort((a, b) => {
     const aPres = resolveDoctorRole(a) === 'psychiatrist' ? 0 : 1;
     const bPres = resolveDoctorRole(b) === 'psychiatrist' ? 0 : 1;
     return aPres - bPres || a.memberUid.localeCompare(b.memberUid);
   });
 
-  const count = ordered.length;
-  const totalCents = Math.round(paymentAmount * 100);
-  const baseAllocCents = Math.floor(totalCents / count);
-  const allocRemainder = totalCents - baseAllocCents * count;
+  const cap =
+    typeof params.maxDoctors === 'number' && params.maxDoctors >= 0
+      ? Math.floor(params.maxDoctors)
+      : ordered.length;
+  const capped = ordered.slice(0, cap);
+  if (capped.length === 0) return [];
 
-  const totalCommCents = Math.round(paymentAmount * (rate / 100) * 100);
-  const baseCommCents = Math.floor(totalCommCents / count);
-  const commRemainder = totalCommCents - baseCommCents * count;
-
-  const baseAmount =
-    typeof payment.baseAmount === 'number' && payment.baseAmount >= 0
-      ? roundMoney(payment.baseAmount)
-      : paymentAmount;
   const surchargeAmount =
     typeof payment.surchargeAmount === 'number' && payment.surchargeAmount >= 0
       ? roundMoney(payment.surchargeAmount)
       : Math.max(0, roundMoney(paymentAmount - baseAmount));
 
-  return ordered.map((link, idx) => {
-    const allocatedAmount = (baseAllocCents + (idx === 0 ? allocRemainder : 0)) / 100;
-    const commissionAmount = (baseCommCents + (idx === 0 ? commRemainder : 0)) / 100;
-    return {
-      doctorUid: link.memberUid,
-      doctorName: link.memberName.trim().slice(0, 80) || 'Doctor',
-      doctorRole: resolveDoctorRole(link),
-      patientUid: payment.patientUid,
-      patientName: payment.patientName.trim().slice(0, 80) || 'Patient',
-      paymentId: payment.id,
-      planName: payment.planName.trim().slice(0, 100) || 'Plan',
-      durationMonths: Math.max(1, Math.round(payment.durationMonths || 1)),
-      baseAmount,
-      surchargeAmount,
-      paymentAmount,
-      allocatedAmount: roundMoney(allocatedAmount),
-      commissionRatePct: rate,
-      commissionAmount: roundMoney(commissionAmount),
-      currency: payment.currency,
-      status: 'held',
-    };
-  });
+  const perDoctorCommission = roundMoney(baseAmount * (rate / 100));
+  if (perDoctorCommission <= 0) return [];
+
+  return capped.map((link) => ({
+    doctorUid: link.memberUid,
+    doctorName: link.memberName.trim().slice(0, 80) || 'Doctor',
+    doctorRole: resolveDoctorRole(link),
+    patientUid: payment.patientUid,
+    patientName: payment.patientName.trim().slice(0, 80) || 'Patient',
+    paymentId: payment.id,
+    planName: payment.planName.trim().slice(0, 100) || 'Plan',
+    durationMonths: Math.max(1, Math.round(payment.durationMonths || 1)),
+    baseAmount,
+    surchargeAmount,
+    paymentAmount,
+    allocatedAmount: baseAmount,
+    commissionRatePct: rate,
+    commissionAmount: perDoctorCommission,
+    currency: payment.currency,
+    status: 'held',
+  }));
 }
 
 export interface DoctorCurrencyBalance {

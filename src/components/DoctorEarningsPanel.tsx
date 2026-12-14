@@ -154,7 +154,7 @@ export function DoctorEarningsPanel({
                   <th className="py-2.5 pe-3 font-medium text-start">{locale === 'ar' ? 'المريض' : 'Patient'}</th>
                   <th className="py-2.5 pe-3 font-medium text-start">{locale === 'ar' ? 'الدور' : 'Role'}</th>
                   <th className="py-2.5 pe-3 font-medium text-start">{locale === 'ar' ? 'الباقة' : 'Plan'}</th>
-                  <th className="py-2.5 pe-3 font-medium text-start">{locale === 'ar' ? 'حصتك' : 'Share'}</th>
+                  <th className="py-2.5 pe-3 font-medium text-start">{locale === 'ar' ? 'الباقة الأساسية' : 'Base Plan'}</th>
                   <th className="py-2.5 pe-3 font-medium text-start">{locale === 'ar' ? 'النسبة' : 'Rate'}</th>
                   <th className="py-2.5 pe-3 font-medium text-start">{locale === 'ar' ? 'العمولة' : 'Commission'}</th>
                   <th className="py-2.5 font-medium text-start">{locale === 'ar' ? 'الحالة' : 'Status'}</th>

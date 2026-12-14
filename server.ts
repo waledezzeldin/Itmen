@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createAIProvider, LLM_TIMEOUT, type JsonSchema } from './server/ai/index.ts';
 import { registerNotifyRoutes } from './server/notify/routes.ts';
+import { registerCommissionRoutes } from './server/commissions/routes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -59,6 +60,7 @@ async function startServer() {
   const httpServer = http.createServer(app);
   app.use(express.json({ limit: '512kb' }));
   registerNotifyRoutes(app);
+  registerCommissionRoutes(app);
 
   // 1. Agent Check-in Framing & Closing Reflection
   app.post('/api/agent/checkin-reflection', async (req, res) => {

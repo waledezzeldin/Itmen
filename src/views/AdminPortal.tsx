@@ -91,6 +91,8 @@ const AUDIT_ACTION_LABELS: Record<string, { ar: string; en: string }> = {
   safety_screen_opened: { ar: 'فتح شاشة الأمان والطوارئ', en: 'Opened safety screen' },
   payment_paid: { ar: 'تأكيد سداد اشتراك', en: 'Confirmed payment' },
   payment_requested: { ar: 'طلب اشتراك / دفع جديد', en: 'Requested payment' },
+  payment_upgrade_requested: { ar: 'طلب ترقية عدد الأطباء', en: 'Requested doctor slot upgrade' },
+  payment_upgrade_paid: { ar: 'تأكيد ترقية عدد الأطباء', en: 'Confirmed doctor slot upgrade' },
   payment_rejected: { ar: 'رفض طلب دفع', en: 'Rejected payment' },
   medication_created: { ar: 'إضافة دواء', en: 'Added medication' },
   medication_updated: { ar: 'تعديل دواء', en: 'Updated medication' },
@@ -1220,7 +1222,13 @@ export function AdminPortal({
                                 · {pay.method}
                                 {pay.referenceCode ? ` · ref: ${pay.referenceCode}` : ''}
                               </div>
-                              {(pay.doctorCount && pay.doctorCount > 1) || liveDocCount > 1 ? (
+                              {pay.paymentKind === 'upgrade_doctor_slot' ? (
+                                <div className="text-[11px] text-[var(--sky)] font-semibold mt-0.5">
+                                  {locale === 'ar'
+                                    ? `ترقية مقاعد الأطباء: من ${pay.previousDoctorCount ?? 1} إلى ${pay.doctorCount ?? 2} (فرق السعر فقط · الباقة الأساسية ${pay.baseAmount ?? pay.amount} ${pay.currency})`
+                                    : `Doctor Slot Upgrade: ${pay.previousDoctorCount ?? 1} → ${pay.doctorCount ?? 2} (difference only · base plan ${pay.baseAmount ?? pay.amount} ${pay.currency})`}
+                                </div>
+                              ) : (pay.doctorCount && pay.doctorCount > 1) || liveDocCount > 1 ? (
                                 <div className="text-[11px] text-[var(--primary)] font-medium mt-0.5">
                                   {locale === 'ar'
                                     ? `فريق رعاية: ${pay.doctorCount || liveDocCount} أطباء (المرتبطون حالياً: ${liveDocCount})${pay.surchargeAmount ? ` · زيادة إضافية +${pay.surchargeAmount} ${pay.currency}` : ''}`
@@ -1448,7 +1456,8 @@ export function AdminPortal({
                           <div>
                             <div className="font-semibold">{sub.patientName}</div>
                             <div className="text-xs text-[var(--mute)] font-code tabular-nums">
-                              {sub.planName} · {sub.amountPaid} {sub.currency} · exp{' '}
+                              {sub.planName} · {sub.amountPaid} {sub.currency} · {sub.doctorSlots ?? 1}{' '}
+                              {locale === 'ar' ? 'طبيب' : 'doc'} · exp{' '}
                               {new Date(sub.expiresAt).toLocaleDateString()}
                             </div>
                           </div>

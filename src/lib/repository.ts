@@ -54,6 +54,7 @@ import {
   MedicationLogEntry,
   PatientSubscription,
   PatientSubscriptionStatus,
+  PaymentKind,
   PaymentMethod,
   PaymentRecord,
   PlanCountryScope,
@@ -70,8 +71,29 @@ import {
   TimeOfDaySlot,
   UserProfile,
 } from '../shared/types';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import { notifyAlert, notifyEvent } from './notifications';
+
+/**
+ * Triggers server-side idempotent commission assignment when a doctor joins a patient's
+ * active subscription using a pre-paid doctor slot (e.g. after upgrading 1 -> 2 doctors).
+ */
+export async function syncDoctorSlotCommissions(subjectUid: string): Promise<void> {
+  try {
+    const token = await auth.currentUser?.getIdToken();
+    if (!token) return;
+    await fetch('/api/commissions/sync-slot', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ subjectUid }),
+    });
+  } catch {
+    // Non-blocking: admin can still see and track doctor links cleanly.
+  }
+}
 
 function makeSafeId(prefix = 'id'): string {
   const rand = Math.random().toString(36).slice(2, 10);
@@ -742,6 +764,7 @@ export async function acceptInviteCode(params: {
         reason: `${invite.creatorName}: ${chosenRole}`,
       }).catch(() => {});
       notifyEvent({ type: 'circle_joined', linkId });
+      syncDoctorSlotCommissions(params.acceptorUid);
     }
 
     return { ...invite, status: 'accepted', acceptedByUid: params.acceptorUid, acceptedByName: params.acceptorName };
@@ -820,6 +843,7 @@ export async function confirmLinkInvite(
         subjectUid,
         reason: `${link.memberName}: ${chosenRole}`,
       }).catch(() => {});
+      syncDoctorSlotCommissions(subjectUid);
     } else {
       await updateDoc(doc(db, 'links', link.id), {
         status: confirm ? 'active' : 'revoked',
@@ -1789,45 +1813,70 @@ async function createCommissionsForPaidPayment(params: {
     | 'currency'
   >;
   adminUid: string;
-}): Promise<number> {
+  cycleId?: string;
+  excludeDoctorUids?: string[];
+  maxDoctors?: number;
+}): Promise<string[]> {
   const { payment, adminUid } = params;
-  if (!payment.amount || payment.amount <= 0) return 0;
+  const baseAmt =
+    typeof payment.baseAmount === 'number' && payment.baseAmount > 0
+      ? payment.baseAmount
+      : payment.amount;
+  if (!baseAmt || baseAmt <= 0) return [];
   const [activeDoctors, commissionRatePct] = await Promise.all([
     listActiveDoctorLinksForPatient(payment.patientUid),
     resolvePatientCommissionRate(payment.patientUid),
   ]);
+  const effectiveCycleId = (params.cycleId || payment.id).replace(/[^a-zA-Z0-9_-]/g, '');
   const computed = calculateDoctorCommissions({
-    payment,
+    payment: { ...payment, id: effectiveCycleId, baseAmount: baseAmt },
     activeDoctorLinks: activeDoctors,
     commissionRatePct,
+    excludeDoctorUids: params.excludeDoctorUids,
+    maxDoctors: params.maxDoctors,
   });
-  if (computed.length === 0) return 0;
+  if (computed.length === 0) return [];
 
   const batch = writeBatch(db);
+  const creditedDoctorUids: string[] = [];
   for (const row of computed) {
-    const commId = makeSafeId('com');
-    batch.set(doc(db, 'doctorCommissions', commId), {
+    const commId = `com_${effectiveCycleId}_${row.doctorUid}`
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 128);
+    const commRef = doc(db, 'doctorCommissions', commId);
+    const existingSnap = await getDoc(commRef).catch(() => null);
+    if (existingSnap?.exists()) continue;
+    batch.set(commRef, {
       id: commId,
       ...row,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    creditedDoctorUids.push(row.doctorUid);
   }
+  if (creditedDoctorUids.length === 0) return [];
   await batch.commit();
 
+  const totalComm = roundMoney(
+    computed
+      .filter((r) => creditedDoctorUids.includes(r.doctorUid))
+      .reduce((s, r) => s + r.commissionAmount, 0)
+  );
   await logAudit({
     actorUid: adminUid,
     action: 'doctor_commission_created',
     subjectUid: payment.patientUid,
-    reason: `${computed.length} doctor(s) · ${roundMoney(computed.reduce((s, r) => s + r.commissionAmount, 0))} ${payment.currency} (${commissionRatePct}%)`,
+    reason: `${creditedDoctorUids.length} doctor(s) · ${totalComm} ${payment.currency} from base ${baseAmt} ${payment.currency} (${commissionRatePct}%)`,
   }).catch(() => {});
-  return computed.length;
+  return creditedDoctorUids;
 }
 
 export async function submitPatientPaymentRequest(params: {
   patientUid: string;
   patientName: string;
   plan: SubscriptionPlan;
+  paymentKind?: PaymentKind;
+  previousDoctorCount?: number;
   doctorCount?: number;
   baseAmount?: number;
   surchargeAmount?: number;
@@ -1838,11 +1887,22 @@ export async function submitPatientPaymentRequest(params: {
 }): Promise<string> {
   const id = makeSafeId('pay');
   const path = `payments/${id}`;
+  const paymentKind: PaymentKind = params.paymentKind ?? 'subscription';
   const doctorCount = Math.min(10, Math.max(1, Math.floor(params.doctorCount ?? 1)));
+  const previousDoctorCount =
+    paymentKind === 'upgrade_doctor_slot'
+      ? Math.min(9, Math.max(1, Math.floor(params.previousDoctorCount ?? 1)))
+      : undefined;
   const baseAmount = params.baseAmount ?? params.plan.amount;
   const surchargeAmount =
-    params.surchargeAmount ?? Math.round(baseAmount * (doctorCount - 1) * 0.5);
-  const finalAmount = params.totalAmount ?? baseAmount + surchargeAmount;
+    paymentKind === 'upgrade_doctor_slot'
+      ? params.surchargeAmount ??
+        Math.round(baseAmount * (doctorCount - 1) * 0.5) -
+          Math.round(baseAmount * ((previousDoctorCount ?? 1) - 1) * 0.5)
+      : params.surchargeAmount ?? Math.round(baseAmount * (doctorCount - 1) * 0.5);
+  const finalAmount =
+    params.totalAmount ??
+    (paymentKind === 'upgrade_doctor_slot' ? surchargeAmount : baseAmount + surchargeAmount);
   try {
     await setDoc(doc(db, 'payments', id), {
       id,
@@ -1851,6 +1911,8 @@ export async function submitPatientPaymentRequest(params: {
       planId: params.plan.id,
       planName: `${params.plan.nameAr} / ${params.plan.nameEn}`.slice(0, 100),
       durationMonths: params.plan.durationMonths,
+      paymentKind,
+      ...(previousDoctorCount !== undefined ? { previousDoctorCount } : {}),
       baseAmount,
       surchargeAmount,
       doctorCount,
@@ -1865,9 +1927,12 @@ export async function submitPatientPaymentRequest(params: {
     });
     await logAudit({
       actorUid: params.patientUid,
-      action: 'payment_requested',
+      action: paymentKind === 'upgrade_doctor_slot' ? 'payment_upgrade_requested' : 'payment_requested',
       subjectUid: params.patientUid,
-      reason: `${params.plan.durationMonths}mo (${finalAmount} ${params.plan.currency}${doctorCount > 1 ? ` · ${doctorCount} doctors` : ''})`,
+      reason:
+        paymentKind === 'upgrade_doctor_slot'
+          ? `Upgrade ${previousDoctorCount}->${doctorCount} doctors (${finalAmount} ${params.plan.currency} diff)`
+          : `${params.plan.durationMonths}mo (${finalAmount} ${params.plan.currency}${doctorCount > 1 ? ` · ${doctorCount} doctors` : ''})`,
     });
     return id;
   } catch (err) {
@@ -1884,6 +1949,7 @@ export async function reviewPaymentAndActivateSubscription(params: {
   const { payment, decision, adminUid, note } = params;
   const path = `payments/${payment.id}`;
   const nowIso = new Date().toISOString();
+  const isUpgrade = payment.paymentKind === 'upgrade_doctor_slot';
   try {
     await updateDoc(doc(db, 'payments', payment.id), {
       status: decision,
@@ -1896,53 +1962,126 @@ export async function reviewPaymentAndActivateSubscription(params: {
     if (decision === 'paid') {
       const subRef = doc(db, 'patientSubscriptions', payment.patientUid);
       const existingSnap = await getDoc(subRef);
-      let startedAt = nowIso;
-      let expiresAt = addMonthsIso(nowIso, payment.durationMonths);
-      if (existingSnap.exists()) {
+
+      if (isUpgrade && existingSnap.exists()) {
+        // Doctor slot upgrade: keep startedAt/expiresAt unchanged, raise doctorSlots,
+        // and only credit commissions for newly unlocked doctor seats (never double-pay existing doctors).
         const existing = existingSnap.data() as PatientSubscription;
-        if (existing.status === 'active' && Date.parse(existing.expiresAt) > Date.now()) {
-          startedAt = existing.startedAt;
-          expiresAt = addMonthsIso(existing.expiresAt, payment.durationMonths);
-        }
+        const prevSlots = Math.max(1, Math.floor(Number(existing.doctorSlots) || 1));
+        const nextSlots = Math.min(
+          10,
+          Math.max(prevSlots, Math.floor(Number(payment.doctorCount) || prevSlots + 1))
+        );
+        const baseAmount =
+          typeof payment.baseAmount === 'number' && payment.baseAmount > 0
+            ? payment.baseAmount
+            : typeof existing.baseAmount === 'number' && existing.baseAmount > 0
+            ? existing.baseAmount
+            : existing.amountPaid;
+        const cycleId = existing.cyclePaymentId || payment.id;
+        const alreadyCommissioned = Array.isArray(existing.commissionedDoctorUids)
+          ? existing.commissionedDoctorUids
+          : [];
+        const remainingPaidSeats = Math.max(0, nextSlots - alreadyCommissioned.length);
+
+        const newlyCredited = await createCommissionsForPaidPayment({
+          payment: { ...payment, baseAmount },
+          adminUid,
+          cycleId,
+          excludeDoctorUids: alreadyCommissioned,
+          maxDoctors: remainingPaidSeats,
+        });
+        const nextCommissioned = Array.from(
+          new Set([...alreadyCommissioned, ...newlyCredited])
+        ).slice(0, 10);
+
         await updateDoc(subRef, {
-          patientName: payment.patientName.slice(0, 80),
-          planId: payment.planId,
-          planName: payment.planName.slice(0, 100),
-          durationMonths: payment.durationMonths,
-          amountPaid: payment.amount,
-          currency: payment.currency,
-          status: 'active',
-          startedAt,
-          expiresAt,
+          doctorSlots: nextSlots,
+          baseAmount,
+          amountPaid: roundMoney((Number(existing.amountPaid) || 0) + (Number(payment.amount) || 0)),
+          cyclePaymentId: cycleId,
+          commissionedDoctorUids: nextCommissioned,
           updatedBy: adminUid,
           updatedAt: serverTimestamp(),
         });
       } else {
-        await setDoc(subRef, {
-          subjectUid: payment.patientUid,
-          patientName: payment.patientName.slice(0, 80),
-          planId: payment.planId,
-          planName: payment.planName.slice(0, 100),
-          durationMonths: payment.durationMonths,
-          amountPaid: payment.amount,
-          currency: payment.currency,
-          status: 'active',
-          startedAt,
-          expiresAt,
-          updatedBy: adminUid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
+        // New subscription or renewal cycle.
+        let startedAt = nowIso;
+        let expiresAt = addMonthsIso(nowIso, payment.durationMonths);
+        const baseAmount =
+          typeof payment.baseAmount === 'number' && payment.baseAmount > 0
+            ? payment.baseAmount
+            : payment.amount;
+        const doctorSlots = Math.min(10, Math.max(1, Math.floor(Number(payment.doctorCount) || 1)));
+        const cycleId = payment.id;
 
-      await createCommissionsForPaidPayment({ payment, adminUid });
+        if (existingSnap.exists()) {
+          const existing = existingSnap.data() as PatientSubscription;
+          if (existing.status === 'active' && Date.parse(existing.expiresAt) > Date.now()) {
+            startedAt = existing.startedAt;
+            expiresAt = addMonthsIso(existing.expiresAt, payment.durationMonths);
+          }
+          await updateDoc(subRef, {
+            patientName: payment.patientName.slice(0, 80),
+            planId: payment.planId,
+            planName: payment.planName.slice(0, 100),
+            durationMonths: payment.durationMonths,
+            amountPaid: payment.amount,
+            baseAmount,
+            doctorSlots,
+            cyclePaymentId: cycleId,
+            commissionedDoctorUids: [],
+            currency: payment.currency,
+            status: 'active',
+            startedAt,
+            expiresAt,
+            updatedBy: adminUid,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(subRef, {
+            subjectUid: payment.patientUid,
+            patientName: payment.patientName.slice(0, 80),
+            planId: payment.planId,
+            planName: payment.planName.slice(0, 100),
+            durationMonths: payment.durationMonths,
+            amountPaid: payment.amount,
+            baseAmount,
+            doctorSlots,
+            cyclePaymentId: cycleId,
+            commissionedDoctorUids: [],
+            currency: payment.currency,
+            status: 'active',
+            startedAt,
+            expiresAt,
+            updatedBy: adminUid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        const credited = await createCommissionsForPaidPayment({
+          payment: { ...payment, baseAmount },
+          adminUid,
+          cycleId,
+          maxDoctors: doctorSlots,
+        });
+        if (credited.length > 0) {
+          await updateDoc(subRef, {
+            commissionedDoctorUids: credited.slice(0, 10),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
     }
 
     await logAudit({
       actorUid: adminUid,
-      action: `payment_${decision}`,
+      action: isUpgrade && decision === 'paid' ? 'payment_upgrade_paid' : `payment_${decision}`,
       subjectUid: payment.patientUid,
-      reason: `${payment.id}: ${payment.amount} ${payment.currency} (${payment.durationMonths}mo)`,
+      reason: isUpgrade
+        ? `${payment.id}: upgrade ${payment.previousDoctorCount ?? 1}->${payment.doctorCount ?? 2} doctors (${payment.amount} ${payment.currency})`
+        : `${payment.id}: ${payment.amount} ${payment.currency} (${payment.durationMonths}mo)`,
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
@@ -1959,6 +2098,8 @@ export async function adminAssignPatientSubscription(params: {
   currency: CurrencyCode;
   method: PaymentMethod;
   status: PatientSubscriptionStatus;
+  doctorSlots?: number;
+  baseAmount?: number;
   note?: string;
   adminUid: string;
 }): Promise<void> {
@@ -1972,6 +2113,18 @@ export async function adminAssignPatientSubscription(params: {
   try {
     const subRef = doc(db, 'patientSubscriptions', cleanUid);
     const existingSnap = await getDoc(subRef);
+    const activeDoctors =
+      params.status === 'active' ? await listActiveDoctorLinksForPatient(cleanUid) : [];
+    const doctorSlots = Math.min(
+      10,
+      Math.max(1, Math.floor(params.doctorSlots ?? Math.max(1, activeDoctors.length)))
+    );
+    const baseAmount =
+      typeof params.baseAmount === 'number' && params.baseAmount > 0
+        ? params.baseAmount
+        : amount;
+    const payId = makeSafeId('pay');
+
     const subPayload = {
       subjectUid: cleanUid,
       patientName: params.patientName.trim().slice(0, 80) || cleanUid.slice(0, 12),
@@ -1979,6 +2132,9 @@ export async function adminAssignPatientSubscription(params: {
       planName: params.planName.trim().slice(0, 100),
       durationMonths,
       amountPaid: amount,
+      baseAmount,
+      doctorSlots,
+      ...(params.status === 'active' ? { cyclePaymentId: payId, commissionedDoctorUids: [] } : {}),
       currency: params.currency,
       status: params.status,
       startedAt: nowIso,
@@ -1997,9 +2153,6 @@ export async function adminAssignPatientSubscription(params: {
     }
 
     if (params.status === 'active') {
-      const payId = makeSafeId('pay');
-      const activeDoctors = await listActiveDoctorLinksForPatient(cleanUid);
-      const doctorCount = Math.max(1, activeDoctors.length);
       await setDoc(doc(db, 'payments', payId), {
         id: payId,
         patientUid: cleanUid,
@@ -2007,9 +2160,10 @@ export async function adminAssignPatientSubscription(params: {
         planId: params.planId,
         planName: subPayload.planName,
         durationMonths,
-        baseAmount: amount,
-        surchargeAmount: 0,
-        doctorCount,
+        paymentKind: 'subscription',
+        baseAmount,
+        surchargeAmount: Math.max(0, roundMoney(amount - baseAmount)),
+        doctorCount: doctorSlots,
         amount,
         currency: params.currency,
         method: params.method,
@@ -2021,27 +2175,35 @@ export async function adminAssignPatientSubscription(params: {
         updatedAt: serverTimestamp(),
       });
 
-      await createCommissionsForPaidPayment({
+      const credited = await createCommissionsForPaidPayment({
         payment: {
           id: payId,
           patientUid: cleanUid,
           patientName: subPayload.patientName,
           planName: subPayload.planName,
           durationMonths,
-          baseAmount: amount,
-          surchargeAmount: 0,
+          baseAmount,
+          surchargeAmount: Math.max(0, roundMoney(amount - baseAmount)),
           amount,
           currency: params.currency,
         },
         adminUid: params.adminUid,
+        cycleId: payId,
+        maxDoctors: doctorSlots,
       });
+      if (credited.length > 0) {
+        await updateDoc(subRef, {
+          commissionedDoctorUids: credited.slice(0, 10),
+          updatedAt: serverTimestamp(),
+        });
+      }
     }
 
     await logAudit({
       actorUid: params.adminUid,
       action: 'admin_subscription_assigned',
       subjectUid: cleanUid,
-      reason: `${params.status}: ${durationMonths}mo @ ${amount} ${params.currency}`,
+      reason: `${params.status}: ${durationMonths}mo · ${doctorSlots} slot(s) @ ${amount} ${params.currency}`,
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
