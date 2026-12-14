@@ -275,4 +275,33 @@ describe('notify dispatchEvent', () => {
     assert.equal(n.recipientUid, S);
     assert.equal(n.kind, 'appointment_scheduled');
   });
+
+  it('skips event notifications when recipient disabled that type', async () => {
+    const db = new FakeDb();
+    const S = seed(db);
+    await db.doc(`subjects/${S}`).update({ nextAppointmentAt: '2026-12-20T10:00:00.000Z' });
+    await db.doc(`users/${S}`).update({ notificationPrefs: { appointment_scheduled: false } });
+    const res = await dispatchEvent({ db: db as any, auth: fakeAuth }, 'doc1', undefined, {
+      type: 'appointment_scheduled',
+      subjectUid: S,
+    });
+    assert.equal(res.sent, 0);
+    assert.equal(notifs(db).length, 0);
+  });
+
+  it('respects per-type opt-out in dispatchAlert and stops resends if turned off later', async () => {
+    const db = new FakeDb();
+    const S = seed(db);
+    await db.doc('users/doc1').update({ notificationPrefs: { clinical_alert_doctor: false } });
+    const r = await dispatchAlert({ db: db as any, auth: fakeAuth }, S, S, 'a1');
+    assert.equal(r.recipientCount, 1); // only rel1; doc1 opted out
+    assert.deepEqual(notifs(db).map((n) => n.recipientUid), ['rel1']);
+
+    await db.doc('users/rel1').update({ notificationPrefs: { safety_alert_relative: false } });
+    const later = new Date(Date.now() + 16 * 60_000);
+    const cronRes = await runCron({ db: db as any, auth: fakeAuth }, later);
+    assert.equal(cronRes.resent, 0);
+    assert.equal(cronRes.stopped, 1);
+    assert.equal(notifs(db)[0].nextAttemptAt, null);
+  });
 });

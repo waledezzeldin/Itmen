@@ -11,7 +11,8 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db } from './firebase';
-import type { AlertDispatchResult, AppNotification, RelativeAlertNotice } from '../shared/types';
+import type { AlertDispatchResult, AppNotification, NotificationPreferences, RelativeAlertNotice } from '../shared/types';
+import { sanitizeNotificationPrefs } from '../shared/notificationPrefs';
 
 /** Client side of the notification system: inbox, acknowledgements, Web Push, server calls. */
 
@@ -118,6 +119,31 @@ export function subscribeRelativeNotices(uid: string, onChange: (items: Relative
 
 export async function markNotificationRead(id: string): Promise<void> {
   await updateDoc(doc(db, 'notifications', id), { readAt: serverTimestamp() }).catch(() => {});
+}
+
+export async function markAllNotificationsRead(items: AppNotification[]): Promise<void> {
+  const targets = items.filter((n) => !n.readAt && !n.requiresAck && n.id);
+  await Promise.all(targets.map((n) => markNotificationRead(n.id!)));
+}
+
+/** Save per-type notification preferences (and keep reminderEnabled/checkinTime in sync when provided). */
+export async function saveNotificationPreferences(
+  uid: string,
+  prefs: NotificationPreferences,
+  extra?: { reminderEnabled?: boolean; checkinTime?: string }
+): Promise<void> {
+  const clean = sanitizeNotificationPrefs(prefs);
+  const patch: Record<string, unknown> = {
+    notificationPrefs: clean,
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof extra?.reminderEnabled === 'boolean') {
+    patch.reminderEnabled = extra.reminderEnabled;
+  }
+  if (typeof extra?.checkinTime === 'string' && /^\d{2}:\d{2}$/.test(extra.checkinTime)) {
+    patch.checkinTime = extra.checkinTime;
+  }
+  await updateDoc(doc(db, 'users', uid), patch);
 }
 
 export async function acknowledgeNotification(n: AppNotification): Promise<void> {

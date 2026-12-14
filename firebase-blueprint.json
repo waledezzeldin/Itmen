@@ -12,6 +12,22 @@
         "country": { "type": "string", "enum": ["EG", "AE", "SA"] },
         "checkinTime": { "type": "string", "minLength": 4, "maxLength": 10 },
         "reminderEnabled": { "type": "boolean" },
+        "notificationPrefs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "safety_alert_relative": { "type": "boolean" },
+            "clinical_alert_doctor": { "type": "boolean" },
+            "relative_concern_doctor": { "type": "boolean" },
+            "appointment_scheduled": { "type": "boolean" },
+            "medication_plan_updated": { "type": "boolean" },
+            "report_request_relative": { "type": "boolean" },
+            "checkin_reminder": { "type": "boolean" },
+            "doctor_application": { "type": "boolean" },
+            "doctor_verification_result": { "type": "boolean" },
+            "circle_joined": { "type": "boolean" }
+          }
+        },
         "consentVersion": { "type": "integer" },
         "consentSignedAt": { "type": "string", "maxLength": 40 },
         "ageConfirmed18": { "type": "boolean" },

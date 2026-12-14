@@ -89,9 +89,35 @@ service cloud.firestore {
     }
 
     // ─── Validation Blueprints ──────────────────────────────────────────────
+    function isValidNotificationPrefs(prefs) {
+      return prefs is map &&
+        prefs.keys().hasOnly([
+          'safety_alert_relative',
+          'clinical_alert_doctor',
+          'relative_concern_doctor',
+          'appointment_scheduled',
+          'medication_plan_updated',
+          'report_request_relative',
+          'checkin_reminder',
+          'doctor_application',
+          'doctor_verification_result',
+          'circle_joined'
+        ]) &&
+        (!('safety_alert_relative' in prefs) || prefs.safety_alert_relative is bool) &&
+        (!('clinical_alert_doctor' in prefs) || prefs.clinical_alert_doctor is bool) &&
+        (!('relative_concern_doctor' in prefs) || prefs.relative_concern_doctor is bool) &&
+        (!('appointment_scheduled' in prefs) || prefs.appointment_scheduled is bool) &&
+        (!('medication_plan_updated' in prefs) || prefs.medication_plan_updated is bool) &&
+        (!('report_request_relative' in prefs) || prefs.report_request_relative is bool) &&
+        (!('checkin_reminder' in prefs) || prefs.checkin_reminder is bool) &&
+        (!('doctor_application' in prefs) || prefs.doctor_application is bool) &&
+        (!('doctor_verification_result' in prefs) || prefs.doctor_verification_result is bool) &&
+        (!('circle_joined' in prefs) || prefs.circle_joined is bool);
+    }
+
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'locale', 'dialect', 'country', 'checkinTime', 'reminderEnabled', 'consentVersion', 'isDoctor', 'doctorStatus', 'theme', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'locale', 'dialect', 'country', 'checkinTime', 'reminderEnabled', 'consentVersion', 'consentSignedAt', 'ageConfirmed18', 'ageConfirmedAt', 'addressForm', 'isDoctor', 'doctorStatus', 'theme', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'locale', 'dialect', 'country', 'checkinTime', 'reminderEnabled', 'notificationPrefs', 'consentVersion', 'consentSignedAt', 'ageConfirmed18', 'ageConfirmedAt', 'addressForm', 'isDoctor', 'doctorStatus', 'theme', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         data.locale in ['ar', 'en'] &&
@@ -99,6 +125,7 @@ service cloud.firestore {
         data.country in ['EG', 'AE', 'SA'] &&
         data.checkinTime is string && data.checkinTime.size() >= 4 && data.checkinTime.size() <= 10 &&
         data.reminderEnabled is bool &&
+        (!('notificationPrefs' in data) || isValidNotificationPrefs(data.notificationPrefs)) &&
         data.consentVersion is int && data.consentVersion >= 0 && data.consentVersion <= 100 &&
         (!('consentSignedAt' in data) || (data.consentSignedAt is string && data.consentSignedAt.size() <= 40)) &&
         (!('ageConfirmed18' in data) || data.ageConfirmed18 == true) &&
@@ -603,7 +630,7 @@ service cloud.firestore {
           incoming().uid == existing().uid &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'locale', 'dialect', 'country', 'checkinTime', 'reminderEnabled', 'consentVersion', 'consentSignedAt', 'addressForm', 'isDoctor', 'doctorStatus', 'theme', 'updatedAt']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'locale', 'dialect', 'country', 'checkinTime', 'reminderEnabled', 'notificationPrefs', 'consentVersion', 'consentSignedAt', 'addressForm', 'isDoctor', 'doctorStatus', 'theme', 'updatedAt']) &&
           (incoming().doctorStatus == existing().doctorStatus || incoming().doctorStatus in ['none', 'pending'])
         )
       );

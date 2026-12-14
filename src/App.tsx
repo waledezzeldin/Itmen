@@ -32,6 +32,7 @@ import { setAddressForm, t } from './shared/i18n';
 import {
   AdminMember,
   AlertDispatchResult,
+  AppNotification,
   CareLink,
   ChatMessage,
   DailyCheckin,
@@ -43,8 +44,8 @@ import {
   UserProfile,
 } from './shared/types';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { NotificationCenter } from './components/NotificationCenter';
-import { subscribeRelativeNotices } from './lib/notifications';
+import { NotificationBellButton, NotificationsPage } from './components/NotificationCenter';
+import { subscribeInbox, subscribeRelativeNotices } from './lib/notifications';
 import { raiseAlert } from './lib/alerts';
 import { Button, Card, HelpButton } from './components/ui';
 import {
@@ -120,9 +121,15 @@ function MainApp() {
   const [pendingPasswordReset, setPendingPasswordReset] = useState(false);
   const [passwordLinkedTick, setPasswordLinkedTick] = useState(0);
 
-  // Safety & Help overlays
+  // Safety, Help & dedicated Notifications page
   const [helpOpen, setHelpOpen] = useState(false);
   const [safetyOpen, setSafetyOpen] = useState(false);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const openNotifications = useCallback(() => {
+    setNotificationsOpen(true);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
   /** What the server actually delivered for the alert behind the open safety screen. */
   const [safetyDispatch, setSafetyDispatch] = useState<AlertDispatchResult | 'pending' | null>(null);
   const openSafety = useCallback((dispatch?: Promise<AlertDispatchResult>) => {
@@ -208,6 +215,8 @@ function MainApp() {
     setAdminReqError('');
     setHelpOpen(false);
     setSafetyOpen(false);
+    setNotifications([]);
+    setNotificationsOpen(false);
   }, []);
 
   // Live relative safety notices, so a red alert shows without reloading.
@@ -215,6 +224,15 @@ function MainApp() {
     if (!user || loginRole !== 'client') return;
     return subscribeRelativeNotices(user.uid, setRelativeAlerts);
   }, [user, loginRole]);
+
+  // Single shared live inbox listener for both the header bell badge and Notifications page.
+  useEffect(() => {
+    if (!user) {
+      setNotifications([]);
+      return;
+    }
+    return subscribeInbox(user.uid, setNotifications);
+  }, [user]);
 
   // Auth listener
   useEffect(() => {
@@ -843,7 +861,11 @@ function MainApp() {
       <header className="sticky top-0 z-30 pt-safe bg-[var(--surface)]/92 backdrop-blur-md border-b border-[var(--line)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           {/* Zone 1: Brand Icon + Wordmark + Active Role Badge */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setNotificationsOpen(false)}
+            className="flex items-center gap-2.5 min-w-0 cursor-pointer text-start"
+          >
             <img
               src="/app-icon-mark.png"
               alt={t(activeLocale, 'appName')}
@@ -855,11 +877,21 @@ function MainApp() {
             <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--primary-soft)] text-[var(--primary)] whitespace-nowrap">
               {roleBadgeLabel}
             </span>
-          </div>
+          </button>
 
           {/* Zone 2 & 3: Sign Out & C03 HelpButton (no in-app role switching) */}
           <div className="flex items-center gap-2 shrink-0">
-            {user && <NotificationCenter uid={user.uid} locale={activeLocale} />}
+            {user && (
+              <NotificationBellButton
+                items={notifications}
+                locale={activeLocale}
+                active={notificationsOpen}
+                onOpen={() => {
+                  if (notificationsOpen) setNotificationsOpen(false);
+                  else openNotifications();
+                }}
+              />
+            )}
             <button
               type="button"
               onClick={() => signOut(auth)}
@@ -980,53 +1012,70 @@ function MainApp() {
           </Card>
         )}
 
-        {loginRole === 'client' && profile && subject && profile.uid === user.uid && subject.uid === user.uid && (
-          <PatientPortal
-            key={user.uid}
-            profile={profile}
-            subject={subject}
-            checkins={checkins}
-            messages={messages}
-            linksAsSubject={linksAsSubject.filter((l) => l.subjectUid === user.uid)}
-            linksAsMember={linksAsMember.filter((l) => l.memberUid === user.uid)}
-            relativeAlerts={relativeAlerts}
-            platformConfig={countryCfg}
-            isAdmin={isAdmin}
-            doctorActivePatientsCount={
-              linksAsMember.filter(
-                (l) => l.memberUid === user.uid && l.type === 'doctor' && l.status === 'active'
-              ).length
-            }
-            supportingSignal={supportingSignal}
-            onTriggerSafety={openSafety}
-            onReload={() => loadAllUserData(user, 'client')}
-            onUpdateProfile={async (patch) => {
-              const merged = { ...profile, ...patch };
-              await createOrUpdateUserProfile(user.uid, merged, false);
-              setProfile(merged);
-              if (patch.locale) setLocale(patch.locale);
-            }}
-            onSignOut={() => signOut(auth)}
-          />
-        )}
-
-        {loginRole === 'doctor' && profile && profile.uid === user.uid && (
-          <DoctorPortal
-            key={user.uid}
-            profile={profile}
-            linksAsDoctor={linksAsMember.filter((l) => l.memberUid === user.uid)}
-            isAdmin={isAdmin}
-            onReload={() => loadAllUserData(user, 'doctor')}
-          />
-        )}
-
-        {loginRole === 'admin' && isAdmin && (
-          <AdminPortal
-            key={user.uid}
-            adminUid={profile?.uid || user.uid}
+        {notificationsOpen && user ? (
+          <NotificationsPage
+            uid={user.uid}
             locale={activeLocale}
+            loginRole={loginRole}
             isAdmin={isAdmin}
+            profile={profile}
+            items={notifications}
+            onClose={() => setNotificationsOpen(false)}
+            onProfilePatch={(patch) => {
+              setProfile((prev) => (prev ? { ...prev, ...patch } : prev));
+            }}
           />
+        ) : (
+          <>
+            {loginRole === 'client' && profile && subject && profile.uid === user.uid && subject.uid === user.uid && (
+              <PatientPortal
+                key={user.uid}
+                profile={profile}
+                subject={subject}
+                checkins={checkins}
+                messages={messages}
+                linksAsSubject={linksAsSubject.filter((l) => l.subjectUid === user.uid)}
+                linksAsMember={linksAsMember.filter((l) => l.memberUid === user.uid)}
+                relativeAlerts={relativeAlerts}
+                platformConfig={countryCfg}
+                isAdmin={isAdmin}
+                doctorActivePatientsCount={
+                  linksAsMember.filter(
+                    (l) => l.memberUid === user.uid && l.type === 'doctor' && l.status === 'active'
+                  ).length
+                }
+                supportingSignal={supportingSignal}
+                onTriggerSafety={openSafety}
+                onReload={() => loadAllUserData(user, 'client')}
+                onUpdateProfile={async (patch) => {
+                  const merged = { ...profile, ...patch };
+                  await createOrUpdateUserProfile(user.uid, merged, false);
+                  setProfile(merged);
+                  if (patch.locale) setLocale(patch.locale);
+                }}
+                onSignOut={() => signOut(auth)}
+              />
+            )}
+
+            {loginRole === 'doctor' && profile && profile.uid === user.uid && (
+              <DoctorPortal
+                key={user.uid}
+                profile={profile}
+                linksAsDoctor={linksAsMember.filter((l) => l.memberUid === user.uid)}
+                isAdmin={isAdmin}
+                onReload={() => loadAllUserData(user, 'doctor')}
+              />
+            )}
+
+            {loginRole === 'admin' && isAdmin && (
+              <AdminPortal
+                key={user.uid}
+                adminUid={profile?.uid || user.uid}
+                locale={activeLocale}
+                isAdmin={isAdmin}
+              />
+            )}
+          </>
         )}
       </main>
 

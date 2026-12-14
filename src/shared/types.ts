@@ -64,7 +64,10 @@ export interface UserProfile {
   dialect: Dialect;
   country: CountryCode;
   checkinTime: string; // e.g., "21:00"
+  /** Daily check-in reminder opt-in. Synced with notificationPrefs.checkin_reminder. */
   reminderEnabled: boolean;
+  /** Per-type notification enable/disable overrides (missing keys default to enabled). */
+  notificationPrefs?: NotificationPreferences;
   consentVersion: number;
   consentSignedAt?: string;
   /** User confirmed they are 18+ at sign-up. Required for non-doctor accounts. */
@@ -266,6 +269,8 @@ export type NotificationKind =
   | 'doctor_application'
   | 'doctor_verification_result'
   | 'circle_joined';
+
+export type NotificationPreferences = Partial<Record<NotificationKind, boolean>>;
 
 export interface NotificationDelivery {
   channel: 'push' | 'sms' | 'whatsapp';

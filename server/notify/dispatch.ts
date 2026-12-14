@@ -8,10 +8,12 @@ import type {
   CountryCode,
   NotificationDelivery,
   NotificationKind,
+  NotificationPreferences,
   SubjectRecord,
   UserProfile,
 } from '../../src/shared/types.ts';
 import { BUNDLED_SAFETY_CONFIG } from '../../src/shared/safetyConfig.ts';
+import { isNotificationKindEnabled } from '../../src/shared/notificationPrefs.ts';
 import {
   channelConfig,
   sendPush,
@@ -43,6 +45,8 @@ interface Recipient {
   uid: string;
   person: Person;
   phone: string | null;
+  reminderEnabled?: boolean;
+  notificationPrefs?: NotificationPreferences;
 }
 
 // ─── Loading ─────────────────────────────────────────────────────────────────
@@ -59,6 +63,8 @@ async function loadRecipient(ctx: Ctx, uid: string, fallbackName = ''): Promise<
   return {
     uid,
     phone,
+    reminderEnabled: u.reminderEnabled,
+    notificationPrefs: u.notificationPrefs,
     person: {
       name: u.displayName || fallbackName,
       locale: u.locale === 'en' ? 'en' : 'ar',
@@ -177,6 +183,9 @@ async function notify(
     urgent?: boolean;
   }
 ): Promise<NotificationDelivery[] | null> {
+  if (!isNotificationKindEnabled(p.rec.notificationPrefs, p.kind, p.rec.reminderEnabled)) {
+    return null;
+  }
   const built = buildMessage({ ...p.msg, kind: p.kind, recipient: p.rec.person });
   const ref = p.id ? ctx.db.doc(`notifications/${p.id}`) : ctx.db.collection('notifications').doc();
   const doc: Omit<AppNotification, 'id'> = {
@@ -245,8 +254,9 @@ export async function dispatchAlert(ctx: Ctx, callerUid: string, subjectUid: str
       if (!link.permissions?.receiveAlerts) continue;
       const rec = await loadRecipient(ctx, link.memberUid, link.memberName);
       if (!rec) continue;
-      recipients++;
       const kind: NotificationKind = alert.source === 'relative_concern' ? 'relative_concern_doctor' : 'clinical_alert_doctor';
+      if (!isNotificationKindEnabled(rec.notificationPrefs, kind, rec.reminderEnabled)) continue;
+      recipients++;
       const d = await notify(ctx, {
         id: `alert_${alertId}_${rec.uid}`,
         rec,
@@ -272,6 +282,7 @@ export async function dispatchAlert(ctx: Ctx, callerUid: string, subjectUid: str
       if (!link.permissions?.receiveAlerts) continue;
       const rec = await loadRecipient(ctx, link.memberUid, link.memberName);
       if (!rec) continue;
+      if (!isNotificationKindEnabled(rec.notificationPrefs, 'safety_alert_relative', rec.reminderEnabled)) continue;
       recipients++;
       const d = await notify(ctx, {
         id: `alert_${alertId}_${rec.uid}`,
@@ -464,8 +475,9 @@ export async function runCron(ctx: Ctx, now = new Date()): Promise<CronReport> {
       continue;
     }
     const rec = await loadRecipient(ctx, n.recipientUid);
-    if (!rec) {
+    if (!rec || !isNotificationKindEnabled(rec.notificationPrefs, n.kind, rec.reminderEnabled)) {
       await d.ref.update({ nextAttemptAt: null });
+      report.stopped++;
       continue;
     }
     const lang = rec.person.locale;
@@ -530,6 +542,7 @@ export async function runCron(ctx: Ctx, now = new Date()): Promise<CronReport> {
   for (const u of users.docs) {
     const prof = u.data() as UserProfile;
     if (prof.isDoctor || !/^\d{2}:\d{2}$/.test(prof.checkinTime || '')) continue;
+    if (!isNotificationKindEnabled(prof.notificationPrefs, 'checkin_reminder', prof.reminderEnabled)) continue;
     const country = (prof.country as CountryCode) || 'EG';
     const tz = TIME_ZONES[country] ?? 'Africa/Cairo';
     const hm = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
