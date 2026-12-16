@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>التحليل المالي لاطمّن</title>
+<meta name="claude:search" content="تحليل مالي وتوقع أرباح لثلاث سنوات لتطبيق اشتراك شهري في الصحة النفسية. يعرض ثلاثة سيناريوهات، ورصيد النقدية شهر بشهر، واقتصاديات المشترك الواحد، ونقطة التعادل، وحساسية النتائج، وخطة أصغر لمصر فقط. صفحة بالعربي بجداول وأشرطة ورسم بياني للنقدية.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&family=Inter+Tight:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#16191c);--panel:light-dark(#d5dbe0,#22272b);--ink:light-dark(#0b0c0d,#f2f4f5);--mute:light-dark(#4a5258,#a9b2b8);--line:light-dark(#b9c1c7,#3a4247);--red:#e8251a;--pos:light-dark(#0b0c0d,#f2f4f5)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.7 "IBM Plex Sans Arabic","Inter",system-ui,sans-serif;overflow-x:clip}
+.scroll{overflow-x:auto}html{scroll-padding-top:72px}
+.w{max-width:1240px;margin:0 auto;padding:0 20px}
+h1,h2,h3{font-weight:700;line-height:1.2;margin:0}
+h1{font-size:clamp(30px,4.6vw,48px)}h2{font-size:clamp(22px,3vw,30px);margin-bottom:14px}h3{font-size:18px;margin-bottom:8px}
+p{margin:0 0 12px;max-width:72ch}
+.num{font-family:"Inter Tight","IBM Plex Sans Arabic",sans-serif;font-weight:600;direction:ltr;unicode-bidi:isolate}
+header{background:var(--panel);padding:36px 0 30px}
+.hero{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,6fr);gap:28px;align-items:stretch}
+.read{background:var(--ink);color:var(--bg);padding:24px;display:flex;flex-direction:column;justify-content:space-between;gap:16px}
+.read .big{font-size:clamp(44px,7vw,76px);line-height:1}
+.read small{color:inherit;opacity:.8;font-size:14px}
+.strips{display:grid;gap:8px}
+.strip{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:baseline;border-bottom:1px solid var(--line);padding:8px 0}
+.strip b{font-size:clamp(20px,2.6vw,28px)}
+.strip span{color:var(--mute);font-size:14.5px}
+.lede{font-size:18px;margin-top:18px;max-width:none}
+nav{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:5}
+nav .scroll{display:flex;gap:4px;white-space:nowrap;padding:6px 0}
+nav a{color:var(--ink);text-decoration:none;padding:10px 12px;font-size:15px;min-height:44px;display:inline-flex;align-items:center}
+nav a:hover,nav a:focus-visible{background:var(--panel);outline:none}
+@media(max-width:900px){nav{position:static}.hero{grid-template-columns:minmax(0,1fr)}}
+section{padding:40px 0;border-bottom:1px solid var(--line)}
+section.alt{background:var(--panel)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:start;vertical-align:top}
+th{font-weight:600;color:var(--mute);font-size:14px}
+td.n,th.n{text-align:end;font-family:"Inter Tight",sans-serif;direction:ltr}
+.neg{color:var(--red)}
+.bars{display:grid;gap:10px}
+.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr) 6.5em;gap:10px;align-items:center;font-size:14.5px}
+.track{height:22px;position:relative;background:light-dark(#eef1f3,#1c2023)}
+.fill{position:absolute;inset-block:0;inset-inline-start:0;background:var(--ink)}
+.fill.r{background:var(--red)}
+.bar .v{text-align:end;font-family:"Inter Tight",sans-serif;direction:ltr}
+.legend{display:flex;gap:18px;flex-wrap:wrap;font-size:14px;color:var(--mute);margin:6px 0 14px}
+.legend i{display:inline-block;width:14px;height:10px;margin-inline-end:6px;vertical-align:middle}
+svg{display:block;width:100%;height:280px}
+.callout{border-inline-start:4px solid var(--red);padding:4px 16px;margin:16px 0}
+ol li,ul li{margin-bottom:8px;max-width:75ch}
+.note{font-size:13.5px;color:var(--mute)}
+details{margin-top:12px}summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}.bar{grid-template-columns:5.5em minmax(0,1fr) 5.5em}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+<header>
+<div class="w">
+<h1>بالاشتراك المباشر من العميل وبخطة الفريق الحالية، المشروع مش هيوصل لربح تشغيلي خلال 3 سنين في السيناريو الأساسي</h1>
+<p class="lede">الإيراد بيكبر كويس، لكن تكاليف الفريق والتوسع في الإمارات والسعودية (حوالي <span class="num">21k$</span> في الشهر) أكبر من اللي بيغطيه المشتركين لحد آخر 2029. اللي بيغيّر الصورة فعلًا هو عدد المرضى اللي كل دكتور بيدخّلهم، وسعر الخليج، وإن الفريق يفضل صغير لحد ما الأرقام تثبت.</p>
+<div class="hero">
+<div class="read">
+<small>الفلوس المطلوبة من برّه (السيناريو الأساسي، بعد منحة 150 ألف، ومعاها هامش أمان 20%)</small>
+<div class="big num">~462k$</div>
+<small>مع خطة أصغر لمصر بس: حوالي <span class="num">100k$</span> مع المنحة</small>
+</div>
+<div class="strips">
+<div class="strip"><span>إيراد 2029 (أساسي)</span><b class="num">227k$</b></div>
+<div class="strip"><span>ربح/خسارة تشغيلية 2029 (أساسي)</span><b class="num neg">−118k$</b></div>
+<div class="strip"><span>مشتركين بيدفعوا آخر 2029 (أساسي)</span><b class="num">3,948</b></div>
+<div class="strip"><span>هامش الربح الإجمالي على 3 سنين</span><b class="num">73%</b></div>
+<div class="strip"><span>أول شهر ربح تشغيلي (متفائل)</span><b>أكتوبر 2028</b></div>
+<div class="strip"><span>المساهمة من كل مشترك في مصر / الشهر</span><b class="num">2.6$</b></div>
+</div>
+</div>
+</div>
+</header>
+
+<nav><div class="w scroll">
+<a href="#scen">السيناريوهات</a><a href="#cash">النقدية</a><a href="#unit">المشترك الواحد</a><a href="#be">نقطة التعادل</a><a href="#sens">الحساسية</a><a href="#lean">خطة أصغر</a><a href="#do">المطلوب</a><a href="#assume">الافتراضات</a>
+</div></nav>
+
+<section id="scen"><div class="w">
+<h2>3 سيناريوهات: التوسع في الخليج بيكبّر الإيراد، لكن الربح بيظهر في المتفائل بس</h2>
+<div class="legend"><span><i style="background:var(--ink)"></i>الإيراد في السنة</span><span><i style="background:var(--red)"></i>الخسارة التشغيلية</span></div>
+<div class="grid2" id="yearbars"></div>
+<div class="scroll" style="margin-top:24px">
+<table>
+<thead><tr><th>بالدولار</th><th class="n">متحفظ</th><th class="n">أساسي</th><th class="n">متفائل</th></tr></thead>
+<tbody id="scentab"></tbody>
+</table>
+</div>
+<p class="note" style="margin-top:10px">الأرقام بعد خصم ضريبة القيمة المضافة (مصر 14%، الإمارات 5%، السعودية 15%) ورسوم الدفع. الخسارة التشغيلية = قبل الضرايب والإهلاك.</p>
+</div></section>
+
+<section id="cash" class="alt"><div class="w">
+<h2>رصيد النقدية شهر بشهر: أقل نقطة في الأساسي تحت الصفر بحوالي 385 ألف دولار آخر 2029</h2>
+<p>الخط بيبدأ من رأس مال المؤسس <span class="num">10k$</span>، ويطلع مع المنحة في يونيو 2027 (في الأساسي والمتفائل)، وبعدين بينزل كل شهر الإيراد فيه أقل من التكاليف. أقل نقطة في الخط هي الفلوس اللي محتاجها من برّه.</p>
+<div class="legend"><span><i style="background:var(--ink)"></i>أساسي</span><span><i style="background:var(--red)"></i>متحفظ</span><span><i style="background:var(--mute)"></i>متفائل</span><span><i style="background:var(--ink);opacity:.35"></i>خطة أصغر لمصر بس (من غير منحة)</span></div>
+<svg id="cashsvg" role="img" aria-label="رسم رصيد النقدية الشهري لكل سيناريو من يناير 2027 لديسمبر 2029"></svg>
+</div></section>
+
+<section id="unit"><div class="w">
+<h2>المشترك الواحد مربح، لكن المكسب منه صغير في مصر</h2>
+<div class="grid2">
+<div>
+<table class="stack">
+<thead><tr><th>شهريًا، لكل مشترك بيدفع</th><th class="n">مصر</th><th class="n">الخليج</th></tr></thead>
+<tbody>
+<tr><td>السعر للعميل</td><td class="n">225 EGP (4.50$)</td><td class="n">10.00$</td></tr>
+<tr><td>بعد ضريبة القيمة المضافة</td><td class="n">3.95$</td><td class="n">~9.20$</td></tr>
+<tr><td>رسوم الدفع (متوسط 9%)</td><td class="n neg">−0.36$</td><td class="n neg">−0.83$</td></tr>
+<tr><td>AI + سيرفرات + رسائل</td><td class="n neg">−0.80$</td><td class="n neg">−0.80$</td></tr>
+<tr><td>المستخدمين المجانيين (قريبين وغيرهم)</td><td class="n neg">−0.20$</td><td class="n neg">−0.20$</td></tr>
+<tr><td><b>المساهمة</b></td><td class="n"><b>2.59$</b></td><td class="n"><b>~7.40$</b></td></tr>
+<tr><td>القيمة على عمر المشترك (11 شهر في المتوسط)</td><td class="n">~29$</td><td class="n">~82$</td></tr>
+<tr><td>أقصى تكلفة اكتساب معقولة (ثلث القيمة)</td><td class="n">~10$</td><td class="n">~27$</td></tr>
+</tbody></table>
+</div>
+<div>
+<h3>اللي ده معناه</h3>
+<ul>
+<li>كل مشترك في الخليج بيجيب حوالي <b>3 أضعاف</b> المشترك في مصر.</li>
+<li>تكلفة الـ AI مش هي المشكلة طالما فيه حد أقصى للشات لكل مستخدم. المشكلة هي التكاليف الثابتة.</li>
+<li><b>رسوم Google Play:</b> لو التطبيق بيبيع الاشتراك جوه نسخة Play Store، غالبًا لازم يستخدم Google Play Billing بنسبة 15% على الاشتراكات. الدفع من الموقع (Paymob/Fawry) حوالي 3%. افترضت إن نص الاشتراكات من كل طريقة؛ لازم تتأكد من سياسة Google قبل الإطلاق.</li>
+<li>الأسعار المكتوبة في التطبيق دلوقتي: <span class="num">250</span> جنيه للشهر، و<span class="num">660</span> لـ 3 شهور، و<span class="num">65$</span> لـ 6 شهور دوليًا (حوالي <span class="num">10.8$</span> للشهر). النموذج بياخد متوسط <span class="num">225</span> جنيه في مصر.</li>
+</ul>
+</div>
+</div>
+</div></section>
+
+<section id="be" class="alt"><div class="w">
+<h2>نقطة التعادل: محتاج حوالي 9,000 مشترك في مصر، أو 3,200 في الخليج، عشان تغطي فريق الخطة الحالية</h2>
+<div class="bars" id="bebars"></div>
+<p class="note" style="margin-top:12px">التكاليف الثابتة الكاملة سنة 2029 حوالي <span class="num">20.8k$</span> في الشهر + اكتساب عملاء حوالي <span class="num">2.9k$</span>. الخطة الأصغر حوالي <span class="num">9.5k$</span> + <span class="num">0.5k$</span>.</p>
+</div></section>
+
+<section id="sens"><div class="w">
+<h2>الحساسية: سعر مصر تقريبًا مش بيفرق، وعدد المرضى من كل دكتور وسعر الخليج هما اللي بيفرقوا</h2>
+<p>كل سطر بيغيّر حاجة واحدة بس في السيناريو الأساسي، ويوري الربح/الخسارة التشغيلية سنة 2029.</p>
+<div class="bars" id="sensbars"></div>
+</div></section>
+
+<section id="lean" class="alt"><div class="w">
+<h2>خطة أصغر: مصر بس، بفريق حوالي 9,500 دولار في الشهر، وتأجيل الإمارات والسعودية لحد ما الأرقام تثبت</h2>
+<div class="grid2">
+<div class="scroll">
+<table>
+<thead><tr><th>مصر بس، بالدولار</th><th class="n">متحفظ</th><th class="n">أساسي</th><th class="n">متفائل</th></tr></thead>
+<tbody>
+<tr><td>إيراد 2029</td><td class="n">19k</td><td class="n">94k</td><td class="n">293k</td></tr>
+<tr><td>ربح/خسارة 2029</td><td class="n neg">−111k</td><td class="n neg">−64k</td><td class="n">+70k</td></tr>
+<tr><td>مشتركين آخر 2029</td><td class="n">516</td><td class="n">2,357</td><td class="n">6,851</td></tr>
+<tr><td>أقل رصيد نقدية (من غير منحة)</td><td class="n neg">−302k</td><td class="n neg">−232k</td><td class="n neg">−107k</td></tr>
+<tr><td>أول شهر ربح</td><td class="n">مش خلال 3 سنين</td><td class="n">مش خلال 3 سنين</td><td class="n">أكتوبر 2028</td></tr>
+</tbody></table>
+</div>
+<div>
+<h3>ليه الخطة دي أأمن</h3>
+<ul>
+<li>الخسارة القصوى بتقل من <span class="num">385k$</span> لـ <span class="num">232k$</span> في الأساسي، ولو المنحة جت تبقى حوالي <span class="num">82k$</span>.</li>
+<li>الفريق: إنت، ومطوّر، وطبيب استشاري جزء من الوقت، ودعم، ومبيعات، واستشاري حماية بيانات جزء من الوقت، ومطوّر تاني من يوليو 2028.</li>
+<li>الإمارات تبدأ لما مصر توصل حوالي 1,500 مشترك بيدفع، وبيانات إن المشتركين بيكملوا أكتر من 6 شهور. ساعتها التوسع يتمول من جولة استثمار بأرقام حقيقية.</li>
+</ul>
+</div>
+</div>
+</div></section>
+
+<section id="do"><div class="w">
+<h2>المطلوب: اختبر 3 أرقام في أول 3 شهور، قبل أي تعيين كبير</h2>
+<ol>
+<li><b>كام مريض بيدفع من كل دكتور في الشهر.</b> الافتراض 1.8 في مصر. ده أقوى رقم في النموذج: لو طلع 2.7 الخسارة سنة 2029 بتقل لأقل من النص.</li>
+<li><b>نسبة اللي بيكمّلوا كل شهر.</b> الافتراض إن 9% بيلغوا كل شهر. لو بقت 6% الخسارة سنة 2029 بتقل حوالي <span class="num">35k$</span>؛ لو 12% بتخسر حوالي <span class="num">26k$</span> زيادة.</li>
+<li><b>سعر الإمارات والسعودية.</b> الافتراض <span class="num">10$</span> في الشهر. لو <span class="num">15$</span> الخسارة سنة 2029 بتقل من <span class="num">118k$</span> لـ <span class="num">58k$</span>.</li>
+</ol>
+<div class="callout">
+<p><b>اقتراحات:</b></p>
+<ul>
+<li>ابدأ بالخطة الأصغر، وخلّي تعيينات الإمارات والسعودية مرتبطة بأرقام، مش بتاريخ.</li>
+<li>فكّر في باقة للعيادات أو شركات التأمين جنب الاشتراك المباشر. الخطة القديمة كانت فيها عقود B2B بحوالي <span class="num">112k$</span> سنة 2029، وده كان الفرق الأساسي اللي خلّاها تكسب في مارس 2029.</li>
+<li>شجّع الباقات الطويلة (3 و6 شهور): بتقلل الإلغاء وبتجيب فلوس بدري.</li>
+<li>خلّي الأدوات الأساسية مجانية زي ما متفق (الفحص اليومي، والمساعدة، والتنبيهات، وأدوات القريبين)، وخلي الدفع على الشات والتقارير والرسوم الطويلة.</li>
+</ul>
+</div>
+</div></section>
+
+<section id="assume" class="alt"><div class="w">
+<h2>الافتراضات: كلها تقديرات للتخطيط ولازم تتختبر، مش بيانات سوق</h2>
+<div class="scroll">
+<table>
+<thead><tr><th>البند</th><th class="n">متحفظ</th><th class="n">أساسي</th><th class="n">متفائل</th></tr></thead>
+<tbody>
+<tr><td>دكاترة جداد في الشهر (مصر / الإمارات / السعودية)</td><td class="n">3 / 1 / 2</td><td class="n">6 / 3 / 4</td><td class="n">10 / 5 / 8</td></tr>
+<tr><td>دكاترة بيبطّلوا كل شهر</td><td class="n">4%</td><td class="n">3%</td><td class="n">2%</td></tr>
+<tr><td>مشتركين جداد بيدفعوا من كل دكتور / شهر (مصر)</td><td class="n">1.0</td><td class="n">1.8</td><td class="n">2.5</td></tr>
+<tr><td>مشتركين جداد من التسويق المباشر / شهر (مصر، بعد سنة)</td><td class="n">15</td><td class="n">40</td><td class="n">80</td></tr>
+<tr><td>مشتركين بيلغوا كل شهر</td><td class="n">12%</td><td class="n">9%</td><td class="n">7%</td></tr>
+<tr><td>السعر في مصر / شهر</td><td class="n">200 EGP</td><td class="n">225 EGP</td><td class="n">250 EGP</td></tr>
+<tr><td>السعر في الخليج / شهر</td><td class="n">8$</td><td class="n">10$</td><td class="n">12$</td></tr>
+<tr><td>منحة المسابقة (يونيو 2027)</td><td class="n">0</td><td class="n">150k$</td><td class="n">150k$</td></tr>
+</tbody></table>
+</div>
+<ul style="margin-top:16px">
+<li>الإطلاق: مصر أبريل 2027، والإمارات يوليو 2027، والسعودية يناير 2028. كل سوق بياخد 6 شهور يوصل لعدد المرضى الطبيعي لكل دكتور.</li>
+<li>الدكتور بيستخدم التطبيق مجانًا؛ العميل هو اللي بيدفع. القريبين مجانًا دايمًا.</li>
+<li>تكلفة اكتساب: <span class="num">40$</span> للدكتور في مصر، و<span class="num">250$</span> في الخليج، و<span class="num">6$</span> للمشترك المباشر في مصر، و<span class="num">25$</span> في الخليج.</li>
+<li>سعر الدولار <span class="num">50</span> جنيه. الأسعار في التطبيق شاملة ضريبة القيمة المضافة.</li>
+<li>الفريق والمصاريف الثابتة ومصاريف القانون والتراخيص هي نفس الخطة المالية القديمة (<span class="num">206k$</span> سنة 2027، و<span class="num">252k$</span> في السنة بعدها). عقود B2B مش محسوبة.</li>
+<li>أسعار الإمارات والسعودية لسه متحددتش؛ النموذج بيستخدم أرقام تقديرية.</li>
+</ul>
+<p class="note">الصفحة دي بتحل محل الخطة المالية القديمة في <code>04-Financial-Plan.md</code> اللي كانت مبنية على إن الدكتور أو العيادة هي اللي بتدفع.</p>
+</div></section>
+
+<script>
+{
+const D={"cons":{"cash":[8400,5300,-5800,-14126,-22453,-56574,-70938,-85283,-105595,-136367,-152090,-197757,-218874,-239932,-260920,-281816,-302610,-323288,-343841,-364268,-390571,-410751,-430810,-450748,-470558,-490242,-509805,-529253,-548589,-567817,-586942,-605968,-630898,-649735,-668484,-687148],"paid":[0,0,0,2,6,13,25,41,62,85,110,137,165,196,230,264,300,338,376,413,449,485,520,554,587,619,649,679,707,734,760,786,810,833,855,877],"years":[{"rev":1827,"ebitda":-207757,"paid":137},{"rev":19350,"ebitda":-252992,"paid":554},{"rev":43931,"ebitda":-236399,"paid":877}]},"base":{"cash":[8400,5300,-5800,-14247,-22679,93131,78258,63507,42949,12130,-3399,-48585,-69420,-89855,-109833,-129282,-148143,-166351,-183870,-200686,-222790,-238175,-252836,-266771,-279958,-292407,-304127,-315130,-325429,-335034,-343960,-352219,-365824,-372789,-379129,-384856],"paid":[0,0,0,5,18,42,81,137,212,298,394,500,614,737,870,1009,1156,1312,1469,1627,1786,1945,2103,2261,2416,2569,2720,2868,3013,3155,3295,3431,3565,3695,3823,3948],"years":[{"rev":7473,"ebitda":-208585,"paid":500},{"rev":90691,"ebitda":-218186,"paid":2261},{"rev":227114,"ebitda":-118084,"paid":3948}]},"opt":{"cash":[8400,5300,-5800,-14401,-22948,92833,77580,62708,42416,12355,-1809,-44902,-63838,-81438,-97492,-111746,-123954,-133845,-141278,-146153,-154386,-153901,-150633,-144528,-135504,-123545,-108640,-90784,-69976,-46219,-19520,10111,36659,72109,110440,151632],"paid":[0,0,0,11,40,94,182,312,491,698,933,1197,1486,1802,2149,2524,2928,3365,3815,4277,4749,5229,5717,6210,6706,7203,7699,8196,8691,9184,9675,10163,10649,11130,11608,12081],"years":[{"rev":19842,"ebitda":-204902,"paid":1197},{"rev":279093,"ebitda":-99626,"paid":6210},{"rev":794444,"ebitda":296160,"paid":12081}]},"lean":{"cash":[8400,5300,-5800,-14047,-22279,-30469,-38583,-46582,-60424,-68094,-75576,-82859,-89933,-96790,-103421,-109810,-115960,-121873,-129054,-136005,-148732,-155238,-161527,-167604,-173473,-179138,-184603,-189874,-194955,-199849,-204563,-209099,-219462,-223657,-227688,-231559]}};
+const fmt=v=>{const a=Math.abs(v);const s=a>=1000?Math.round(a/1000)+'k':String(Math.round(a));return (v<0?'−':'')+s+'$'};
+const names={cons:'متحفظ',base:'أساسي',opt:'متفائل'};
+const yrs=['2027','2028','2029'];
+const max=Math.max(...Object.keys(names).flatMap(s=>D[s].years.map(y=>Math.max(y.rev,-y.ebitda))));
+document.getElementById('yearbars').innerHTML=Object.keys(names).map(s=>'<div><h3>'+names[s]+'</h3><div class="bars">'+D[s].years.map((y,i)=>'<div class="bar"><span>'+yrs[i]+' إيراد</span><div class="track"><div class="fill" style="width:'+(y.rev/max*100).toFixed(1)+'%"></div></div><span class="v">'+fmt(y.rev)+'</span></div><div class="bar"><span>'+yrs[i]+' '+(y.ebitda<0?'خسارة':'ربح')+'</span><div class="track"><div class="fill '+(y.ebitda<0?'r':'')+'" style="width:'+(Math.abs(y.ebitda)/max*100).toFixed(1)+'%"></div></div><span class="v'+(y.ebitda<0?' neg':'')+'">'+fmt(y.ebitda)+'</span></div>').join('')+'</div></div>').join('');
+const rows=[
+ ['إيراد 2027',s=>fmt(D[s].years[0].rev)],['إيراد 2028',s=>fmt(D[s].years[1].rev)],['إيراد 2029',s=>fmt(D[s].years[2].rev)],
+ ['ربح/خسارة تشغيلية 2029',s=>fmt(D[s].years[2].ebitda),s=>D[s].years[2].ebitda<0],
+ ['مشتركين بيدفعوا آخر 2029',s=>D[s].years[2].paid.toLocaleString('en')],
+ ['أقل رصيد نقدية',s=>fmt(Math.min(...D[s].cash)),()=>true],
+ ['تمويل مطلوب (+20%)',s=>fmt(Math.max(0,-Math.min(...D[s].cash))*1.2)],
+ ['أول شهر ربح تشغيلي',s=>({cons:'مش خلال 3 سنين',base:'مش خلال 3 سنين',opt:'أكتوبر 2028'})[s]],
+ ['هامش الربح الإجمالي',s=>({cons:'70%',base:'73%',opt:'76%'})[s]]];
+document.getElementById('scentab').innerHTML=rows.map(r=>'<tr><td>'+r[0]+'</td>'+['cons','base','opt'].map(s=>'<td class="n'+(r[2]&&r[2](s)?' neg':'')+'">'+r[1](s)+'</td>').join('')+'</tr>').join('');
+const be=[['مصر، الخطة الكاملة',9100],['خليج، الخطة الكاملة',3200],['مصر، الخطة الأصغر',3850],['الأساسي آخر 2029 (فعلي)',3948]];
+const bm=9100;
+document.getElementById('bebars').innerHTML=be.map((b,i)=>'<div class="bar" style="grid-template-columns:11em minmax(0,1fr) 5em"><span>'+b[0]+'</span><div class="track"><div class="fill'+(i==3?' r':'')+'" style="width:'+(b[1]/bm*100).toFixed(1)+'%"></div></div><span class="v">'+b[1].toLocaleString('en')+'</span></div>').join('');
+const sens=[['الأساسي',-118],['إلغاء 6% بدل 9%',-83],['إلغاء 12%',-144],['سعر مصر 250',-109],['سعر مصر 200',-128],['سعر الخليج 15$',-58],['مرضى من كل دكتور ×1.5',-49],['تسويق مباشر ×2',-99]];
+document.getElementById('sensbars').innerHTML=sens.map(r=>'<div class="bar" style="grid-template-columns:11em minmax(0,1fr) 5em"><span>'+r[0]+'</span><div class="track"><div class="fill r" style="width:'+(-r[1]/150*100).toFixed(1)+'%"></div></div><span class="v neg">'+fmt(r[1]*1000)+'</span></div>').join('');
+const svg=document.getElementById('cashsvg');
+const draw=()=>{
+ const W=svg.clientWidth||700,H=280,pl=56,pr=12,pt=12,pb=28;
+ const series=[['base','var(--ink)',1],['cons','var(--red)',1],['opt','var(--mute)',1],['lean','var(--ink)',.35]];
+ const all=series.flatMap(s=>D[s[0]].cash);const lo=Math.min(...all),hi=Math.max(...all);
+ const x=i=>W-pr-(i/35)*(W-pl-pr);const y=v=>pt+(hi-v)/(hi-lo)*(H-pt-pb);
+ let g='';
+ for(let v=Math.ceil(lo/200000)*200000;v<=hi;v+=200000){g+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+y(v)+'" y2="'+y(v)+'" stroke="var(--line)" stroke-width="'+(v===0?2:1)+'"/><text x="4" y="'+(y(v)+4)+'" font-size="12" fill="var(--mute)" direction="ltr">'+fmt(v)+'</text>'}
+ [0,12,24,35].forEach((i,k)=>{g+='<text x="'+x(i)+'" y="'+(H-8)+'" font-size="12" fill="var(--mute)" text-anchor="middle">'+['يناير 2027','يناير 2028','يناير 2029','ديسمبر 2029'][k]+'</text>'});
+ series.forEach(s=>{g+='<polyline fill="none" stroke="'+s[1]+'" stroke-opacity="'+s[2]+'" stroke-width="2.5" points="'+D[s[0]].cash.map((v,i)=>x(i).toFixed(1)+','+y(v).toFixed(1)).join(' ')+'"/>'});
+ svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.innerHTML=g;
+};
+const ro=new ResizeObserver(draw);ro.observe(svg);draw();
+}
+</script>
+</body>
+</html>

@@ -47,6 +47,26 @@ Store `GEMINI_API_KEY` in Google Cloud **Secret Manager** in each project; Cloud
 
 Later improvement: replace the JSON key with Workload Identity Federation (keyless) via `google-github-actions/auth` `workload_identity_provider`.
 
+## Notifications (push, SMS/WhatsApp, re-send)
+
+The server sends notifications through `server/notify/`. Without the settings below the app still works, but notifications are in-app only and `GET /api/notify/config` reports `server:false`.
+
+1. **Firebase Admin:** on Cloud Run in the same Google project as Firebase, nothing to add (the service account is used). Otherwise set `FIREBASE_SERVICE_ACCOUNT_JSON` (from Secret Manager). The service account needs the Firestore *Cloud Datastore User* role.
+2. **Web Push:** run `npx web-push generate-vapid-keys` once. Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (secret) and `VAPID_SUBJECT` (`mailto:` address). Use the same keys on every deploy, or existing subscriptions stop working.
+3. **SMS / WhatsApp (optional):** `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` (secret), `TWILIO_SMS_FROM`, `TWILIO_WHATSAPP_FROM`. WhatsApp outside the 24 h window needs approved message templates.
+4. **Scheduler:** set `CRON_SECRET` (secret) and create a Cloud Scheduler job every 5 minutes: `POST https://<service-url>/api/notify/cron` with header `X-Cron-Secret: <value>`. Cloud Run can scale to zero, so the built-in 5-minute loop is only a fallback. This drives the 15-minute re-send of red alerts, the relative report request 48 h before an appointment and the daily check-in reminder.
+5. Other: `NOTIFY_MAX_ATTEMPTS` (default 8), `SUPER_ADMIN_EMAILS`, `NOTIFY_INTERNAL_CRON=false` to turn the in-process loop off.
+
+Set these once on each Cloud Run service (they are kept on later deploys):
+
+```
+gcloud run services update itmen-staging --region europe-west1 \
+  --update-env-vars VAPID_PUBLIC_KEY=...,VAPID_SUBJECT=mailto:...,TWILIO_SMS_FROM=... \
+  --update-secrets VAPID_PRIVATE_KEY=VAPID_PRIVATE_KEY:latest,CRON_SECRET=CRON_SECRET:latest,TWILIO_AUTH_TOKEN=TWILIO_AUTH_TOKEN:latest
+```
+
+Deploy the Firestore rules too (`notifications`, `users/{uid}/pushSubscriptions`, `questionnaires`).
+
 ### Domains
 Cloud Run → **Domain mappings**: `staging.etamman.com` → `itmen-staging`, `etamman.com` → `itmen-prod`, then add the DNS records Cloud Run shows. SSL is automatic.
 
