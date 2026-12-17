@@ -5,7 +5,7 @@ COPY package.json bun.lock* package-lock.json* ./
 RUN npm install --no-audit --no-fund
 
 COPY . .
-RUN npm run build
+RUN npm run build && ./node_modules/.bin/esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/server.mjs
 
 FROM node:22-alpine AS runner
 WORKDIR /app
@@ -15,11 +15,8 @@ ENV PORT=3000
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/server.ts ./server.ts
-COPY --from=builder /app/server ./server
-# server/notify uses shared safety config and types at runtime
-COPY --from=builder /app/src/shared ./src/shared
+COPY --from=builder /app/dist-server ./dist-server
 COPY --from=builder /app/firebase-applet-config.json ./firebase-applet-config.json
 
 EXPOSE 3000
-CMD ["node", "server.ts"]
+CMD ["node", "dist-server/server.mjs"]
