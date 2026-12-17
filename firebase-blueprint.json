@@ -580,6 +580,46 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "doctorUid", "doctorName", "amount", "currency", "commissionCount", "commissionIds", "method", "settledBy", "settledAt", "createdAt"]
+    },
+    "DoctorSignupRequest": {
+      "title": "DoctorSignupRequest",
+      "description": "Pre-authentication doctor application submitted from login screen requiring Admin approval before doctor account activation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 8, "maxLength": 24 },
+        "country": { "type": "string", "enum": ["EG", "AE", "SA"] },
+        "licenseNo": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "authority": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "clinicName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewedAt": { "type": "string", "maxLength": 40 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "approvedUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "displayName", "email", "phone", "country", "licenseNo", "authority", "clinicName", "status", "createdAt", "updatedAt"]
+    },
+    "IdentityLock": {
+      "title": "IdentityLock",
+      "description": "Server-only atomic uniqueness lock guaranteeing a phone number or email belongs to only one account/role",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["phone", "email"] },
+        "role": { "type": "string", "enum": ["client", "doctor", "admin"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "active"] },
+        "uid": { "type": "string", "maxLength": 128 },
+        "requestId": { "type": "string", "maxLength": 128 },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "role", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -698,6 +738,14 @@
     "/doctorSettlements/{settlementId}": {
       "schema": { "$ref": "#/entities/DoctorSettlement" },
       "description": "Immutable doctor commission payout settlements (admin creates, owning doctor reads)"
+    },
+    "/doctorRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/DoctorSignupRequest" },
+      "description": "Pre-auth doctor signup requests containing PII (admin read, server write only)"
+    },
+    "/identityLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/IdentityLock" },
+      "description": "Server-only atomic phone/email uniqueness locks (no client access)"
     }
   }
 }

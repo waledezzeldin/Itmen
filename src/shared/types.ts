@@ -96,6 +96,34 @@ export interface DoctorProfile {
   updatedAt?: unknown;
 }
 
+export type DoctorSignupRequestStatus = 'pending' | 'approved' | 'rejected';
+
+export interface DoctorSignupRequest {
+  id: string;
+  displayName: string;
+  email: string;
+  phone: string;
+  country: CountryCode;
+  licenseNo: string;
+  authority: string;
+  clinicName: string;
+  status: DoctorSignupRequestStatus;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  rejectionReason?: string;
+  approvedUid?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type ResolvedAccountState =
+  | 'admin'
+  | 'doctor'
+  | 'client'
+  | 'doctor_pending'
+  | 'doctor_rejected';
+
+
 export interface LinkPermissions {
   receiveAlerts: boolean;
   submitReports: boolean;

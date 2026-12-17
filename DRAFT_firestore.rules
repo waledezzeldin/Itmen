@@ -646,6 +646,26 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidDoctorSignupRequest(data) {
+      return data.keys().hasAll(['id', 'displayName', 'email', 'phone', 'country', 'licenseNo', 'authority', 'clinicName', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'displayName', 'email', 'phone', 'country', 'licenseNo', 'authority', 'clinicName', 'status', 'reviewedBy', 'reviewedAt', 'rejectionReason', 'approvedUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+        data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 24 &&
+        data.country in ['EG', 'AE', 'SA'] &&
+        data.licenseNo is string && data.licenseNo.size() >= 2 && data.licenseNo.size() <= 40 &&
+        data.authority is string && data.authority.size() >= 2 && data.authority.size() <= 80 &&
+        data.clinicName is string && data.clinicName.size() >= 2 && data.clinicName.size() <= 100 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('reviewedBy' in data) || isValidId(data.reviewedBy)) &&
+        (!('reviewedAt' in data) || (data.reviewedAt is string && data.reviewedAt.size() <= 40)) &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
+        (!('approvedUid' in data) || isValidId(data.approvedUid)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // ─── Collections ────────────────────────────────────────────────────────
     match /admins/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
@@ -655,7 +675,6 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          (isOwner(uid) && incoming().status == 'pending' && !('inviteId' in incoming()) && !('approvedBy' in incoming())) ||
           (isOwner(uid) && incoming().status == 'active' && 'inviteId' in incoming() && matchesOpenAdminInvite(incoming().inviteId))
         );
       allow update: if isValidId(uid) && isVerifiedUser() && isValidAdminMember(incoming()) &&
@@ -717,9 +736,9 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isValidId(uid) && isOwner(uid) && isValidUserProfile(incoming()) &&
         incoming().uid == request.auth.uid &&
-        incoming().doctorStatus in ['none', 'pending'] &&
-        // 18+ confirmation (open issue 1). Doctors and verified admins are exempt.
-        (incoming().isDoctor == true || isAdmin() ||
+        ((incoming().isDoctor == false && incoming().doctorStatus == 'none') || isAdmin()) &&
+        // 18+ confirmation (open issue 1). Admins are exempt.
+        (isAdmin() ||
           (incoming().get('ageConfirmed18', false) == true && incoming().ageConfirmedAt == request.time)) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
@@ -729,8 +748,9 @@ service cloud.firestore {
           incoming().uid == existing().uid &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'locale', 'dialect', 'country', 'checkinTime', 'reminderEnabled', 'notificationPrefs', 'consentVersion', 'consentSignedAt', 'addressForm', 'isDoctor', 'doctorStatus', 'theme', 'updatedAt']) &&
-          (incoming().doctorStatus == existing().doctorStatus || incoming().doctorStatus in ['none', 'pending'])
+          incoming().isDoctor == existing().isDoctor &&
+          incoming().doctorStatus == existing().doctorStatus &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'locale', 'dialect', 'country', 'checkinTime', 'reminderEnabled', 'notificationPrefs', 'consentVersion', 'consentSignedAt', 'addressForm', 'theme', 'updatedAt'])
         )
       );
       allow delete: if isValidId(uid) && isOwner(uid);
@@ -1210,6 +1230,18 @@ service cloud.firestore {
         incoming().settledBy == request.auth.uid &&
         incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // Pre-auth doctor signup requests: created & approved via server Admin SDK only; admins may read.
+    match /doctorRequests/{requestId} {
+      allow get: if isValidId(requestId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Atomic server-side identity uniqueness locks (zero client access).
+    match /identityLocks/{lockId} {
+      allow read, write: if false;
     }
   }
 }

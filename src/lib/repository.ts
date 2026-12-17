@@ -46,6 +46,7 @@ import {
   DoctorRole,
   DoctorSettlement,
   DoctorSettlementMethod,
+  DoctorSignupRequest,
   DoseUnit,
   LinkPermissions,
   Medication,
@@ -1103,6 +1104,19 @@ export async function listAllDoctorsForAdmin(): Promise<DoctorProfile[]> {
     const q = query(collection(db, 'doctors'), limit(50));
     const snap = await getDocs(q);
     return snap.docs.map((d) => d.data() as DoctorProfile);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function listDoctorSignupRequestsForAdmin(): Promise<DoctorSignupRequest[]> {
+  const path = 'doctorRequests';
+  try {
+    const q = query(collection(db, 'doctorRequests'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as DoctorSignupRequest)
+      .sort((a, b) => sortTimestampMillis(b.createdAt) - sortTimestampMillis(a.createdAt));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }

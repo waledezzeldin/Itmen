@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { Clock, LogOut, RefreshCw, Shield, ShieldAlert } from 'lucide-react';
+import { Clock, LogOut, RefreshCw, ShieldAlert, Stethoscope } from 'lucide-react';
 import {
   auth,
   ConfirmationResult,
@@ -12,10 +12,15 @@ import {
   signInWithPhonePassword,
 } from './lib/firebase';
 import {
+  AuthApiError,
+  formatAuthApiError,
+  resolveAuthenticatedRoleApi,
+  ResolveRoleResult,
+} from './lib/authApi';
+import {
   acceptInviteCode,
   createOrUpdateUserProfile,
   ensureSubjectRecord,
-  findAndClaimAdminInvite,
   getMyAdminMember,
   getUserProfile,
   listChatMessages,
@@ -25,8 +30,8 @@ import {
   listPlatformConfigs,
   listRelativeAlertNotices,
   logAudit,
-  requestAdminAccess,
 } from './lib/repository';
+import { SUPER_ADMIN_EMAIL } from './shared/identity';
 import { BUNDLED_SAFETY_CONFIG, CONSENT_VERSION } from './shared/safetyConfig';
 import { setAddressForm, t } from './shared/i18n';
 import {
@@ -50,6 +55,7 @@ import { raiseAlert } from './lib/alerts';
 import { Button, Card, HelpButton } from './components/ui';
 import {
   DoctorQuickOnboarding,
+  LinkPhoneOtpScreen,
   OnboardingWizard,
   SetPhonePasswordScreen,
   WelcomeScreen,
@@ -58,19 +64,6 @@ import { PatientPortal } from './views/PatientPortal';
 import { DoctorPortal } from './views/DoctorPortal';
 import { AdminPortal } from './views/AdminPortal';
 import { HelpSheet, SafetyScreen } from './views/SafetyAndHelp';
-
-const SUPER_ADMIN_EMAIL = 'waled.ezzeldin@gmail.com';
-const LOGIN_ROLE_STORAGE_KEY = 'itmen_login_role';
-
-function readStoredLoginRole(): LoginRole {
-  try {
-    const raw = localStorage.getItem(LOGIN_ROLE_STORAGE_KEY);
-    if (raw === 'client' || raw === 'doctor' || raw === 'admin') return raw;
-  } catch {
-    // Ignore storage access errors
-  }
-  return 'client';
-}
 
 function isUserSuperAdmin(u: User | null): boolean {
   return Boolean(u?.emailVerified) && u?.email?.toLowerCase() === SUPER_ADMIN_EMAIL;
@@ -83,7 +76,9 @@ function MainApp() {
   const [authError, setAuthError] = useState('');
 
   const [locale, setLocale] = useState<Locale>('ar');
-  const [loginRole, setLoginRole] = useState<LoginRole>(readStoredLoginRole);
+  const [resolvedRole, setResolvedRole] = useState<LoginRole | null>(null);
+  const [pendingDoctorReq, setPendingDoctorReq] = useState<ResolveRoleResult['pendingRequest'] | null>(null);
+  const [rejectedDoctorReq, setRejectedDoctorReq] = useState<ResolveRoleResult['rejectedRequest'] | null>(null);
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -102,12 +97,6 @@ function MainApp() {
     Object.values(BUNDLED_SAFETY_CONFIG)
   );
 
-  // Admin request form state (for unauthorized Admin login role)
-  const [adminReqName, setAdminReqName] = useState('');
-  const [adminReqLabel, setAdminReqLabel] = useState('');
-  const [submittingAdminReq, setSubmittingAdminReq] = useState(false);
-  const [adminReqError, setAdminReqError] = useState('');
-
   // Deep link invite code (?invite=CODE)
   const [pendingInviteCode, setPendingInviteCode] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -120,6 +109,7 @@ function MainApp() {
   // Phone password setup / reset state (OTP is first-time only)
   const [pendingPasswordReset, setPendingPasswordReset] = useState(false);
   const [passwordLinkedTick, setPasswordLinkedTick] = useState(0);
+  const [needsGooglePhoneVerification, setNeedsGooglePhoneVerification] = useState(false);
 
   // Safety, Help & dedicated Notifications page
   const [helpOpen, setHelpOpen] = useState(false);
@@ -138,25 +128,30 @@ function MainApp() {
     dispatch?.then(setSafetyDispatch).catch(() => setSafetyDispatch(null));
   }, []);
 
-  const updateLoginRole = useCallback((nextRole: LoginRole) => {
-    setLoginRole(nextRole);
+  // Remove any legacy role-selector preference from older builds
+  useEffect(() => {
     try {
-      localStorage.setItem(LOGIN_ROLE_STORAGE_KEY, nextRole);
+      localStorage.removeItem('itmen_login_role');
     } catch {
-      // Ignore storage errors
+      // Ignore storage access errors
     }
   }, []);
 
   const hasPhone = Boolean(user?.phoneNumber);
+  const hasGoogleProvider = Boolean(
+    user?.providerData?.some((p) => p.providerId === 'google.com')
+  );
   const hasPasswordProvider = Boolean(
     user?.providerData?.some((p) => p.providerId === 'password')
   );
   const requiresPasswordSetup = Boolean(
-    user && hasPhone && (!hasPasswordProvider || pendingPasswordReset)
+    user &&
+      hasPhone &&
+      ((!hasGoogleProvider && !hasPasswordProvider) || pendingPasswordReset)
   );
 
   const isSuperAdmin = isUserSuperAdmin(user);
-  const isAdmin = isSuperAdmin || adminMember?.status === 'active';
+  const isAdmin = isSuperAdmin || adminMember?.status === 'active' || resolvedRole === 'admin';
 
   // Online/offline listener
   useEffect(() => {
@@ -173,7 +168,7 @@ function MainApp() {
   // Sync HTML dir/lang & dark mode
   const activeLocale = profile?.locale || locale;
   // Arabic wording follows the client's chosen address form (doctor/admin screens use the default).
-  setAddressForm(loginRole === 'client' ? profile?.addressForm : undefined);
+  setAddressForm(resolvedRole === 'client' ? profile?.addressForm : undefined);
   const activeTheme = profile?.theme || 'light';
 
   useEffect(() => {
@@ -198,6 +193,9 @@ function MainApp() {
 
   const clearUserSessionData = useCallback(() => {
     loadSeqRef.current += 1;
+    setResolvedRole(null);
+    setPendingDoctorReq(null);
+    setRejectedDoctorReq(null);
     setProfile(null);
     setSubject(null);
     setAdminMember(null);
@@ -208,11 +206,9 @@ function MainApp() {
     setRelativeAlerts([]);
     setDataError('');
     setPendingPasswordReset(false);
+    setNeedsGooglePhoneVerification(false);
     setShowInviteJoinSheet(false);
     setInviteJoinError('');
-    setAdminReqName('');
-    setAdminReqLabel('');
-    setAdminReqError('');
     setHelpOpen(false);
     setSafetyOpen(false);
     setNotifications([]);
@@ -221,9 +217,9 @@ function MainApp() {
 
   // Live relative safety notices, so a red alert shows without reloading.
   useEffect(() => {
-    if (!user || loginRole !== 'client') return;
+    if (!user || resolvedRole !== 'client') return;
     return subscribeRelativeNotices(user.uid, setRelativeAlerts);
-  }, [user, loginRole]);
+  }, [user, resolvedRole]);
 
   // Single shared live inbox listener for both the header bell badge and Notifications page.
   useEffect(() => {
@@ -249,13 +245,80 @@ function MainApp() {
   }, [clearUserSessionData]);
 
   const loadAllUserData = useCallback(
-    async (u: User, roleOverride?: LoginRole) => {
+    async (u: User, tokenOverride?: string) => {
       const seq = ++loadSeqRef.current;
-      const targetRole = roleOverride || loginRole;
       setLoadingData(true);
       setDataError('');
       try {
-        const [profRaw, initialAdminDoc, cfgs] = await Promise.all([
+        // Authoritative server-side role resolution (email/phone -> admin / doctor / pending doctor / client)
+        const token = tokenOverride || (await u.getIdToken());
+        const roleInfo = await resolveAuthenticatedRoleApi(token);
+        if (seq !== loadSeqRef.current || auth.currentUser?.uid !== u.uid) return;
+
+        if (roleInfo.role === 'doctor_pending') {
+          setNeedsGooglePhoneVerification(false);
+          setResolvedRole(null);
+          setRejectedDoctorReq(null);
+          setPendingDoctorReq(roleInfo.pendingRequest || null);
+          setProfile(null);
+          setSubject(null);
+          setAdminMember(null);
+          setCheckins([]);
+          setMessages([]);
+          setLinksAsSubject([]);
+          setLinksAsMember([]);
+          setRelativeAlerts([]);
+          return;
+        }
+
+        if (roleInfo.role === 'doctor_rejected') {
+          setNeedsGooglePhoneVerification(false);
+          setResolvedRole(null);
+          setPendingDoctorReq(null);
+          setRejectedDoctorReq(roleInfo.rejectedRequest || null);
+          setProfile(null);
+          setSubject(null);
+          setAdminMember(null);
+          setCheckins([]);
+          setMessages([]);
+          setLinksAsSubject([]);
+          setLinksAsMember([]);
+          setRelativeAlerts([]);
+          return;
+        }
+
+        const isGoogleSignIn = Boolean(
+          u.providerData?.some((p) => p.providerId === 'google.com')
+        );
+        if (
+          isGoogleSignIn &&
+          !u.phoneNumber &&
+          roleInfo.isNewAccount &&
+          !roleInfo.hasPhone &&
+          !roleInfo.isSuperAdmin
+        ) {
+          setResolvedRole(null);
+          setPendingDoctorReq(null);
+          setRejectedDoctorReq(null);
+          setProfile(null);
+          setSubject(null);
+          setAdminMember(null);
+          setCheckins([]);
+          setMessages([]);
+          setLinksAsSubject([]);
+          setLinksAsMember([]);
+          setRelativeAlerts([]);
+          setNeedsGooglePhoneVerification(true);
+          return;
+        }
+
+        setNeedsGooglePhoneVerification(false);
+        setPendingDoctorReq(null);
+        setRejectedDoctorReq(null);
+        const targetRole: LoginRole = roleInfo.role;
+        setResolvedRole(targetRole);
+
+        const [profRaw, currentAdminDoc, cfgs] = await Promise.all([
           getUserProfile(u.uid),
           getMyAdminMember(u.uid).catch(() => null),
           listPlatformConfigs(),
@@ -263,39 +326,18 @@ function MainApp() {
         if (seq !== loadSeqRef.current || auth.currentUser?.uid !== u.uid) return;
 
         let prof = profRaw;
-        let currentAdminDoc = initialAdminDoc;
         setPlatformConfigs(cfgs);
 
         if (prof) {
           setLocale(prof.locale);
         }
 
-        // If user signed in intending Admin role and isn't already an active admin or super admin,
-        // try claiming any matching pre-approved Admin Invite by verified email or phone number.
-        const superAdmin = isUserSuperAdmin(u);
-        if (
-          targetRole === 'admin' &&
-          !superAdmin &&
-          (!currentAdminDoc || currentAdminDoc.status !== 'active')
-        ) {
-          const claimed = await findAndClaimAdminInvite({
-            uid: u.uid,
-            displayName: prof?.displayName || u.displayName || 'Admin',
-            email: u.email,
-            emailVerified: u.emailVerified,
-            phone: u.phoneNumber,
-          }).catch(() => null);
-          if (seq !== loadSeqRef.current || auth.currentUser?.uid !== u.uid) return;
-          if (claimed) {
-            currentAdminDoc = claimed;
-          }
-        }
-
         setAdminMember(currentAdminDoc);
-        const effectiveIsAdmin = superAdmin || currentAdminDoc?.status === 'active';
+        const superAdmin = isUserSuperAdmin(u) || roleInfo.isSuperAdmin;
+        const effectiveIsAdmin =
+          targetRole === 'admin' && (superAdmin || roleInfo.isAdmin || currentAdminDoc?.status === 'active');
 
         // Admin role does not need patient mood onboarding or a SubjectRecord.
-        // Auto-create a minimal UserProfile if they are already verified Admin.
         if (targetRole === 'admin') {
           if (effectiveIsAdmin && !prof) {
             const fallbackName =
@@ -329,7 +371,6 @@ function MainApp() {
           setLinksAsMember([]);
           setRelativeAlerts([]);
           setProfile(prof);
-          setAdminReqName((prev) => prev || prof?.displayName || u.displayName || '');
           return;
         }
 
@@ -389,6 +430,15 @@ function MainApp() {
         setProfile(prof);
       } catch (e) {
         if (seq !== loadSeqRef.current) return;
+        if (e instanceof AuthApiError) {
+          if (e.status >= 500) {
+            setDataError(formatAuthApiError(e, locale));
+            return;
+          }
+          setAuthError(formatAuthApiError(e, locale));
+          await signOut(auth).catch(() => {});
+          return;
+        }
         const raw = e instanceof Error ? e.message : String(e || '');
         let parsedMsg = raw;
         try {
@@ -409,7 +459,7 @@ function MainApp() {
         }
       }
     },
-    [loginRole, locale]
+    [locale]
   );
 
   useEffect(() => {
@@ -430,11 +480,11 @@ function MainApp() {
       user &&
       profile &&
       pendingInviteCode &&
-      ((loginRole === 'client' && subject) || loginRole === 'doctor')
+      ((resolvedRole === 'client' && subject) || resolvedRole === 'doctor')
     ) {
       setShowInviteJoinSheet(true);
     }
-  }, [user, profile, subject, pendingInviteCode, loginRole]);
+  }, [user, profile, subject, pendingInviteCode, resolvedRole]);
 
   const handleGoogleSignIn = async () => {
     setSigningIn(true);
@@ -493,11 +543,11 @@ function MainApp() {
   };
 
   const roleBadgeLabel =
-    loginRole === 'admin'
+    resolvedRole === 'admin'
       ? activeLocale === 'ar'
         ? 'مسؤول النظام'
         : 'Admin'
-      : loginRole === 'doctor'
+      : resolvedRole === 'doctor'
       ? activeLocale === 'ar'
         ? 'طبيب'
         : 'Doctor'
@@ -513,13 +563,11 @@ function MainApp() {
     );
   }
 
-  // Unauthenticated Welcome (S01) with Client / Doctor / Admin role selector
+  // Unauthenticated Unified Welcome (S01): single sign-in + Doctor Signup Request CTA
   if (!user) {
     return (
       <WelcomeScreen
         locale={locale}
-        selectedRole={loginRole}
-        onSelectRole={updateLoginRole}
         onToggleLocale={() => setLocale((l) => (l === 'ar' ? 'en' : 'ar'))}
         onSignInGoogle={handleGoogleSignIn}
         onSignInPhonePassword={handleSignInPhonePassword}
@@ -552,7 +600,13 @@ function MainApp() {
     );
   }
 
-  if (loadingData && !profile && loginRole !== 'admin') {
+  if (
+    loadingData &&
+    !needsGooglePhoneVerification &&
+    !pendingDoctorReq &&
+    !rejectedDoctorReq &&
+    (!resolvedRole || (resolvedRole !== 'admin' && !profile))
+  ) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] text-[var(--mute)]">
         {t(activeLocale, 'loading')}
@@ -560,15 +614,13 @@ function MainApp() {
     );
   }
 
-  if (loadingData && loginRole === 'admin' && !isAdmin && !adminMember) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] text-[var(--mute)]">
-        {t(activeLocale, 'loading')}
-      </div>
-    );
-  }
-
-  if (dataError && (loginRole === 'client' ? !profile || !subject : loginRole === 'doctor' ? !profile : !isAdmin)) {
+  if (
+    dataError &&
+    !needsGooglePhoneVerification &&
+    !resolvedRole &&
+    !pendingDoctorReq &&
+    !rejectedDoctorReq
+  ) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] p-6">
         <Card className="max-w-md w-full space-y-4 text-center">
@@ -589,8 +641,8 @@ function MainApp() {
     );
   }
 
-  // ── Role 3 Gate: Admin Request / Pending Approval (when signed in as Admin without active access) ──
-  if (loginRole === 'admin' && !isAdmin) {
+  // Gate: Pending Pre-Auth Doctor Signup Request (never fall back to Client onboarding)
+  if (pendingDoctorReq) {
     return (
       <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)] flex flex-col">
         <header className="bg-[var(--surface)] border-b border-[var(--line)]">
@@ -614,154 +666,119 @@ function MainApp() {
         </header>
 
         <main className="flex-1 flex items-center justify-center p-5 sm:p-6">
-          {adminMember?.status === 'pending' ? (
-            <Card className="max-w-lg w-full space-y-4 text-center py-8">
-              <div className="w-12 h-12 rounded-[16px] bg-[var(--warm-soft)] text-[var(--warm)] flex items-center justify-center mx-auto">
-                <Clock className="w-6 h-6" strokeWidth={1.85} />
+          <Card className="max-w-lg w-full space-y-4 text-center py-8">
+            <div className="w-12 h-12 rounded-[16px] bg-[var(--warm-soft)] text-[var(--warm)] flex items-center justify-center mx-auto">
+              <Clock className="w-6 h-6" strokeWidth={1.85} />
+            </div>
+            <h1 className="text-xl font-bold">
+              {activeLocale === 'ar'
+                ? 'طلب تسجيل الطبيب قيد المراجعة'
+                : 'Doctor Signup Request Pending Approval'}
+            </h1>
+            <p className="text-sm text-[var(--ink-2)] leading-relaxed">
+              {activeLocale === 'ar'
+                ? 'تم ربط هذا الحساب بطلب تسجيل طبيب بانتظار موافقة مسؤول النظام. فور الاعتماد، سيتم فتح بوابة الطبيب تلقائيًا عند التحديث أو الدخول.'
+                : 'This email/phone has a Doctor Signup Request awaiting Administrator approval. Once approved, refreshing or signing in again will open the Doctor Portal automatically.'}
+            </p>
+            <div className="text-xs bg-[var(--bg)] px-3.5 py-2.5 rounded-[12px] border border-[var(--line)] space-y-1 text-start">
+              <div className="font-semibold flex items-center gap-1.5">
+                <Stethoscope className="w-3.5 h-3.5 text-[var(--sage)]" />
+                <span>{pendingDoctorReq.displayName}</span>
               </div>
-              <h1 className="text-xl font-bold">
-                {activeLocale === 'ar'
-                  ? 'طلب صلاحية المسؤول قيد المراجعة'
-                  : 'Admin Access Request Pending Approval'}
-              </h1>
-              <p className="text-sm text-[var(--ink-2)] leading-relaxed">
-                {activeLocale === 'ar'
-                  ? 'تم استلام طلبك. يجب أن يعتمدك أحد مسؤولي النظام الحاليين من تبويب "المسؤولون" قبل فتح لوحة الإدارة.'
-                  : 'Your request has been submitted. An existing active Admin must approve your account from the Admins console before you can access operations.'}
-              </p>
-              <div className="text-xs font-code text-[var(--mute)] bg-[var(--bg)] px-3 py-2 rounded-[10px] border border-[var(--line)]" dir="ltr">
-                {user.email || user.phoneNumber || user.uid}
+              <div className="text-[var(--mute)]">
+                {pendingDoctorReq.clinicName} · <span className="font-code">{pendingDoctorReq.licenseNo}</span> (
+                {pendingDoctorReq.authority})
               </div>
-              <div className="flex flex-wrap justify-center gap-3 pt-2">
-                <Button variant="primary" onClick={() => loadAllUserData(user, 'admin')}>
-                  <RefreshCw className="w-4 h-4" />
-                  <span>{activeLocale === 'ar' ? 'تحديث الحالة' : 'Check Approval Status'}</span>
-                </Button>
-                <Button variant="secondary" onClick={() => signOut(auth)}>
-                  <LogOut className="w-4 h-4" />
-                  <span>{activeLocale === 'ar' ? 'تسجيل الخروج' : 'Sign out'}</span>
-                </Button>
-              </div>
-            </Card>
-          ) : (
-            <Card className="max-w-lg w-full space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-[14px] bg-[var(--lavender-soft)] text-[var(--lavender)] flex items-center justify-center shrink-0">
-                  {adminMember?.status === 'revoked' ? (
-                    <ShieldAlert className="w-5 h-5 text-[var(--danger)]" />
-                  ) : (
-                    <Shield className="w-5 h-5" />
-                  )}
-                </div>
-                <div>
-                  <h1 className="text-lg font-bold">
-                    {adminMember?.status === 'revoked'
-                      ? activeLocale === 'ar'
-                        ? 'صلاحية المسؤول موقوفة'
-                        : 'Admin Access Revoked'
-                      : activeLocale === 'ar'
-                      ? 'طلب تفعيل حساب مسؤول (Admin)'
-                      : 'Request Admin Portal Access'}
-                  </h1>
-                  <p className="text-xs text-[var(--mute)]">
-                    {activeLocale === 'ar'
-                      ? 'هذا الحساب غير مفعّل كأدمن حاليًا. أرسل طلب اعتماد لمسؤول النظام.'
-                      : 'This account is not an active Admin yet. Submit a request to an active Admin for approval.'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="text-xs font-code text-[var(--mute)] bg-[var(--bg)] px-3 py-2 rounded-[10px] border border-[var(--line)]" dir="ltr">
-                UID: {user.uid} {user.email ? `· ${user.email}` : user.phoneNumber ? `· ${user.phoneNumber}` : ''}
-              </div>
-
-              {adminMember?.status !== 'revoked' && (
-                <>
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium">
-                      {activeLocale === 'ar' ? 'الاسم الكامل' : 'Full Name'}
-                    </label>
-                    <input
-                      type="text"
-                      value={adminReqName}
-                      onChange={(e) => setAdminReqName(e.target.value)}
-                      placeholder={activeLocale === 'ar' ? 'مثال: أحمد علي' : 'e.g. Ahmed Ali'}
-                      className="w-full min-h-[46px] px-3.5 rounded-[12px] border border-[var(--line)] bg-[var(--bg)] text-sm"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium">
-                      {activeLocale === 'ar' ? 'الدور الوظيفي (اختياري)' : 'Role / Title (optional)'}
-                    </label>
-                    <input
-                      type="text"
-                      value={adminReqLabel}
-                      onChange={(e) => setAdminReqLabel(e.target.value)}
-                      placeholder={activeLocale === 'ar' ? 'مثال: مدير تشغيل العيادات' : 'e.g. Clinic Operations Lead'}
-                      className="w-full min-h-[46px] px-3.5 rounded-[12px] border border-[var(--line)] bg-[var(--bg)] text-sm"
-                    />
-                  </div>
-
-                  {adminReqError && (
-                    <p className="text-xs text-[var(--danger)] font-medium">{adminReqError}</p>
-                  )}
-
-                  <Button
-                    variant="primary"
-                    className="w-full"
-                    disabled={submittingAdminReq || !adminReqName.trim()}
-                    onClick={async () => {
-                      setSubmittingAdminReq(true);
-                      setAdminReqError('');
-                      try {
-                        const req = await requestAdminAccess({
-                          uid: user.uid,
-                          displayName: adminReqName.trim(),
-                          email: user.email,
-                          phone: user.phoneNumber,
-                          roleLabel: adminReqLabel.trim() || undefined,
-                        });
-                        setAdminMember(req);
-                      } catch (e) {
-                        setAdminReqError(
-                          e instanceof Error
-                            ? e.message
-                            : activeLocale === 'ar'
-                            ? 'تعذر إرسال الطلب.'
-                            : 'Failed to submit request.'
-                        );
-                      } finally {
-                        setSubmittingAdminReq(false);
-                      }
-                    }}
-                  >
-                    {submittingAdminReq
-                      ? t(activeLocale, 'loading')
-                      : activeLocale === 'ar'
-                      ? 'إرسال طلب اعتماد الأدمن'
-                      : 'Submit Admin Access Request'}
-                  </Button>
-                </>
-              )}
-
-              <div className="flex justify-end pt-2 border-t border-[var(--line)] text-xs">
-                <button
-                  type="button"
-                  onClick={() => signOut(auth)}
-                  className="text-[var(--danger)] font-medium cursor-pointer"
-                >
-                  {activeLocale === 'ar' ? 'تسجيل الخروج والدخول بحساب آخر' : 'Sign out and login with another account'}
-                </button>
-              </div>
-            </Card>
-          )}
+            </div>
+            <div className="flex flex-wrap justify-center gap-3 pt-2">
+              <Button variant="primary" onClick={() => loadAllUserData(user)}>
+                <RefreshCw className="w-4 h-4" />
+                <span>{activeLocale === 'ar' ? 'تحديث الحالة' : 'Check Approval Status'}</span>
+              </Button>
+              <Button variant="secondary" onClick={() => signOut(auth)}>
+                <LogOut className="w-4 h-4" />
+                <span>{activeLocale === 'ar' ? 'تسجيل الخروج' : 'Sign out'}</span>
+              </Button>
+            </div>
+          </Card>
         </main>
       </div>
     );
   }
 
-  // ── Role 2 Gate: Doctor Quick Setup (skip mood/patient onboarding) ──────────
-  if (loginRole === 'doctor' && !profile) {
+  // Gate: Rejected Pre-Auth Doctor Signup Request
+  if (rejectedDoctorReq) {
+    return (
+      <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)] flex items-center justify-center p-5 sm:p-6">
+        <Card className="max-w-lg w-full space-y-4 text-center py-8">
+          <div className="w-12 h-12 rounded-[16px] bg-[var(--danger)]/15 text-[var(--danger)] flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-6 h-6" strokeWidth={1.85} />
+          </div>
+          <h1 className="text-xl font-bold">
+            {activeLocale === 'ar' ? 'تم رفض طلب تسجيل الطبيب' : 'Doctor Signup Request Declined'}
+          </h1>
+          <p className="text-sm text-[var(--ink-2)] leading-relaxed">
+            {rejectedDoctorReq.rejectionReason ||
+              (activeLocale === 'ar'
+                ? 'تم رفض طلب الانضمام كطبيب لهذا البريد أو الرقم. تواصل مع إدارة المنصة للمراجعة.'
+                : 'The Doctor Signup Request for this email/phone was declined by Administration.')}
+          </p>
+          <div className="flex justify-center pt-2">
+            <Button variant="secondary" onClick={() => signOut(auth)}>
+              <LogOut className="w-4 h-4" />
+              <span>{activeLocale === 'ar' ? 'تسجيل الخروج' : 'Sign out'}</span>
+            </Button>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  if (
+    dataError &&
+    (resolvedRole === 'client' ? !profile || !subject : resolvedRole === 'doctor' ? !profile : !isAdmin)
+  ) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] p-6">
+        <Card className="max-w-md w-full space-y-4 text-center">
+          <h2 className="text-xl font-bold text-[var(--danger)]">
+            {activeLocale === 'ar' ? 'تعذر تحميل بيانات حسابك' : 'Could not load your account'}
+          </h2>
+          <p className="text-sm text-[var(--ink-2)] leading-relaxed break-words">{dataError}</p>
+          <div className="flex flex-wrap gap-3 justify-center pt-2">
+            <Button variant="primary" onClick={() => loadAllUserData(user)}>
+              {t(activeLocale, 'retry')}
+            </Button>
+            <Button variant="secondary" onClick={() => signOut(auth)}>
+              {activeLocale === 'ar' ? 'تسجيل الخروج' : 'Sign out'}
+            </Button>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  // Gate: New Google sign-in without a phone number -> confirm phone + OTP first
+  if (needsGooglePhoneVerification) {
+    return (
+      <LinkPhoneOtpScreen
+        user={user}
+        locale={activeLocale}
+        onToggleLocale={() => setLocale((l) => (l === 'ar' ? 'en' : 'ar'))}
+        onPhoneVerified={async () => {
+          const current = auth.currentUser || user;
+          await current.reload();
+          const freshToken = await current.getIdToken(true);
+          setNeedsGooglePhoneVerification(false);
+          await loadAllUserData(current, freshToken);
+        }}
+        onSignOut={() => signOut(auth)}
+      />
+    );
+  }
+
+  // Fallback Quick Setup if a legacy Doctor signed in before full UserProfile existed
+  if (resolvedRole === 'doctor' && !profile) {
     return (
       <DoctorQuickOnboarding
         initialName={user.displayName || ''}
@@ -779,22 +796,22 @@ function MainApp() {
               consentVersion: CONSENT_VERSION,
               consentSignedAt: new Date().toISOString(),
               isDoctor: true,
-              doctorStatus: 'none',
+              doctorStatus: 'verified',
               theme: 'light',
             },
             true,
             user.email,
             user.phoneNumber || undefined
           );
-          await loadAllUserData(user, 'doctor');
+          await loadAllUserData(user);
         }}
         onSignOut={() => signOut(auth)}
       />
     );
   }
 
-  // ── Role 1 Gate: Client Onboarding (S04-S07) for new clients ───────────────
-  if (loginRole === 'client' && (!profile || !subject)) {
+  // Client Onboarding (S04-S07) for new Clients
+  if (resolvedRole === 'client' && (!profile || !subject)) {
     return (
       <div className="min-h-screen bg-[var(--bg)]">
         <div className="max-w-lg mx-auto px-5 pt-4 flex items-center justify-end text-xs text-[var(--mute)]">
@@ -831,7 +848,7 @@ function MainApp() {
               user.email,
               user.phoneNumber || undefined
             );
-            await loadAllUserData(user, 'client');
+            await loadAllUserData(user);
           }}
         />
       </div>
@@ -903,7 +920,7 @@ function MainApp() {
               </span>
             </button>
 
-            {loginRole !== 'admin' && profile && (
+            {resolvedRole !== 'admin' && profile && (
               <HelpButton
                 locale={activeLocale}
                 onClick={() => {
@@ -919,7 +936,7 @@ function MainApp() {
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
         {/* Deep-link invite banner (Client or Doctor flow) */}
-        {(loginRole === 'client' || loginRole === 'doctor') &&
+        {(resolvedRole === 'client' || resolvedRole === 'doctor') &&
           profile &&
           showInviteJoinSheet &&
           pendingInviteCode && (
@@ -931,7 +948,7 @@ function MainApp() {
                     : `You have a care-circle invite (${pendingInviteCode})`}
                 </div>
                 <p className="text-xs text-[var(--mute)]">
-                  {loginRole === 'doctor'
+                  {resolvedRole === 'doctor'
                     ? activeLocale === 'ar'
                       ? 'اقبل الدعوة لإرسال طلب ربط المريض بحسابك الطبي.'
                       : 'Accept the invite to link this patient to your doctor portal.'
@@ -953,13 +970,13 @@ function MainApp() {
                         code: pendingInviteCode,
                         acceptorUid: profile.uid,
                         acceptorName: profile.displayName,
-                        asDoctor: loginRole === 'doctor',
+                        asDoctor: resolvedRole === 'doctor',
                       });
                       setPendingInviteCode('');
                       setShowInviteJoinSheet(false);
                       window.history.replaceState({}, '', window.location.pathname);
-                      await loadAllUserData(user, loginRole);
-                      if (loginRole === 'client' && inv.creatorRole === 'subject' && inv.targetType === 'relative') {
+                      await loadAllUserData(user);
+                      if (resolvedRole === 'client' && inv.creatorRole === 'subject' && inv.targetType === 'relative') {
                         setSupportingSignal((n) => n + 1);
                       }
                     } catch (e) {
@@ -1012,11 +1029,11 @@ function MainApp() {
           </Card>
         )}
 
-        {notificationsOpen && user ? (
+        {notificationsOpen && user && resolvedRole ? (
           <NotificationsPage
             uid={user.uid}
             locale={activeLocale}
-            loginRole={loginRole}
+            loginRole={resolvedRole}
             isAdmin={isAdmin}
             profile={profile}
             items={notifications}
@@ -1027,7 +1044,7 @@ function MainApp() {
           />
         ) : (
           <>
-            {loginRole === 'client' && profile && subject && profile.uid === user.uid && subject.uid === user.uid && (
+            {resolvedRole === 'client' && profile && subject && profile.uid === user.uid && subject.uid === user.uid && (
               <PatientPortal
                 key={user.uid}
                 profile={profile}
@@ -1046,7 +1063,7 @@ function MainApp() {
                 }
                 supportingSignal={supportingSignal}
                 onTriggerSafety={openSafety}
-                onReload={() => loadAllUserData(user, 'client')}
+                onReload={() => loadAllUserData(user)}
                 onUpdateProfile={async (patch) => {
                   const merged = { ...profile, ...patch };
                   await createOrUpdateUserProfile(user.uid, merged, false);
@@ -1057,17 +1074,17 @@ function MainApp() {
               />
             )}
 
-            {loginRole === 'doctor' && profile && profile.uid === user.uid && (
+            {resolvedRole === 'doctor' && profile && profile.uid === user.uid && (
               <DoctorPortal
                 key={user.uid}
                 profile={profile}
                 linksAsDoctor={linksAsMember.filter((l) => l.memberUid === user.uid)}
                 isAdmin={isAdmin}
-                onReload={() => loadAllUserData(user, 'doctor')}
+                onReload={() => loadAllUserData(user)}
               />
             )}
 
-            {loginRole === 'admin' && isAdmin && (
+            {resolvedRole === 'admin' && isAdmin && (
               <AdminPortal
                 key={user.uid}
                 adminUid={profile?.uid || user.uid}
@@ -1090,7 +1107,7 @@ function MainApp() {
           relatives={activeRelatives}
           onTriggerDanger={() => {
             // "I'm in danger" is a red trigger: alert the circle, not only show the screen.
-            if (loginRole === 'client' && subject && user && subject.uid === user.uid) {
+            if (resolvedRole === 'client' && subject && user && subject.uid === user.uid) {
               openSafety(
                 raiseAlert({
                   subject,
