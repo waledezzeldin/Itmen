@@ -1,4 +1,4 @@
-import { AddressForm, Locale } from './types';
+import type { AddressForm, Locale } from './types.ts';
 
 export const STRINGS = {
   ar: {

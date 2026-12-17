@@ -1,4 +1,4 @@
-import { CountryCode } from './types';
+import type { CountryCode } from './types.ts';
 
 export const SUPER_ADMIN_EMAIL = 'waled.ezzeldin@gmail.com';
 

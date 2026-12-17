@@ -1,5 +1,5 @@
-import { DailyCheckin, ProtocolModuleId } from './types';
-import { byForm } from './i18n';
+import type { DailyCheckin, ProtocolModuleId } from './types.ts';
+import { byForm } from './i18n.ts';
 
 export type QuestionKind = 'answer_scale' | 'number_stepper' | 'choice_list' | 'text_answer';
 

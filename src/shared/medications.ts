@@ -1,4 +1,4 @@
-import {
+import type {
   DoseUnit,
   Locale,
   Medication,
@@ -6,7 +6,7 @@ import {
   MedicationMissedReason,
   DailyMedicationLog,
   TaperStep,
-} from './types';
+} from './types.ts';
 
 export function localDateId(date: Date = new Date()): string {
   const y = date.getFullYear();
