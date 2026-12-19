@@ -362,11 +362,9 @@ Note: "dailyIndicators" are single daily items, not validated scale totals; do n
     distCandidates.find((dir) => fs.existsSync(path.join(dir, 'index.html'))) ??
     path.resolve(process.cwd(), 'dist');
   const distIndexPath = path.join(distPath, 'index.html');
-  const isCloudRun = Boolean(process.env.K_SERVICE);
   const isDevMode =
-    !isCloudRun &&
-    (process.env.NODE_ENV === 'development' ||
-      (process.env.NODE_ENV !== 'production' && !fs.existsSync(distIndexPath)));
+    process.env.NODE_ENV === 'development' ||
+    (process.env.NODE_ENV !== 'production' && !fs.existsSync(distIndexPath));
 
   if (isDevMode) {
     const { createServer: createViteServer } = await import('vite');
