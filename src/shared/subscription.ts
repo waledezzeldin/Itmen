@@ -1,10 +1,10 @@
-import { DEFAULT_TRIAL_DAYS } from './safetyConfig';
-import {
+import { DEFAULT_TRIAL_DAYS } from './safetyConfig.ts';
+import type {
   PatientSubscription,
   PaymentRecord,
   PlatformConfig,
   UserProfile,
-} from './types';
+} from './types.ts';
 
 export type PatientAccessStatus =
   | 'active_subscription'

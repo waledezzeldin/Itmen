@@ -36,6 +36,7 @@ import {
   DoctorCommission,
   DoctorProfile,
   DoctorSettlement,
+  DoctorSignupRequest,
   Locale,
   PatientSubscription,
   PaymentMethod,
@@ -46,7 +47,6 @@ import {
 } from '../shared/types';
 import {
   adminAssignPatientSubscription,
-  createAdminInvite,
   createAdminMemberDirectly,
   createClinic,
   deleteSubscriptionPlan,
@@ -60,18 +60,24 @@ import {
   listClinics,
   listDoctorCommissionsForAdmin,
   listDoctorSettlementsForAdmin,
+  listDoctorSignupRequestsForAdmin,
   listPatientSubscriptionsForAdmin,
   listPlatformConfigs,
   listSubscriptionPlans,
   reviewAdminMember,
   reviewPaymentAndActivateSubscription,
-  revokeAdminInvite,
   seedStarterSubscriptionPlans,
   toggleSubscriptionPlan,
   upsertPlatformConfig,
   upsertSubscriptionPlan,
   verifyOrRejectDoctor,
 } from '../lib/repository';
+import {
+  createAdminInviteApi,
+  formatAuthApiError,
+  reviewDoctorSignupRequestApi,
+  revokeAdminInviteApi,
+} from '../lib/authApi';
 import { notifyEvent } from '../lib/notifications';
 import { AdminCommissionsPanel } from '../components/AdminCommissionsPanel';
 import { Button, Card } from '../components/ui';
@@ -102,6 +108,9 @@ const AUDIT_ACTION_LABELS: Record<string, { ar: string; en: string }> = {
   consent_updated: { ar: 'تحديث الموافقة والخصوصية', en: 'Updated consent' },
   link_revoked: { ar: 'إلغاء ربط متابعة', en: 'Revoked care link' },
   doctor_verified: { ar: 'مراجعة اعتماد طبيب', en: 'Reviewed doctor verification' },
+  doctor_signup_requested: { ar: 'تقديم طلب تسجيل طبيب جديد', en: 'Submitted doctor signup request' },
+  doctor_request_approved: { ar: 'موافقة على طلب تسجيل طبيب', en: 'Approved doctor signup request' },
+  doctor_request_rejected: { ar: 'رفض طلب تسجيل طبيب', en: 'Rejected doctor signup request' },
   config_updated: { ar: 'تحديث إعدادات دولة', en: 'Updated country settings' },
   subscription_plan_saved: { ar: 'حفظ باقة اشتراك', en: 'Saved subscription plan' },
   subscription_plan_deleted: { ar: 'حذف باقة اشتراك', en: 'Deleted subscription plan' },
@@ -203,6 +212,10 @@ export function AdminPortal({
 }) {
   const [tab, setTab] = useState<AdminTab>('business');
   const [doctors, setDoctors] = useState<DoctorProfile[]>([]);
+  const [doctorRequests, setDoctorRequests] = useState<DoctorSignupRequest[]>([]);
+  const [docReqBusyId, setDocReqBusyId] = useState<string | null>(null);
+  const [docReqError, setDocReqError] = useState('');
+  const [docRejectReasons, setDocRejectReasons] = useState<Record<string, string>>({});
   const [clinics, setClinics] = useState<Clinic[]>([]);
   const [configs, setConfigs] = useState<PlatformConfig[]>(Object.values(BUNDLED_SAFETY_CONFIG));
   const [audits, setAudits] = useState<AuditLog[]>([]);
@@ -276,8 +289,9 @@ export function AdminPortal({
     }
     setLoading(true);
     try {
-      const [docs, clns, cfgs, aud, plns, subs, pays, dLinks, aMembers, aInvites, dComms, dStls] = await Promise.all([
+      const [docs, dReqs, clns, cfgs, aud, plns, subs, pays, dLinks, aMembers, aInvites, dComms, dStls] = await Promise.all([
         listAllDoctorsForAdmin(),
+        listDoctorSignupRequestsForAdmin().catch(() => [] as DoctorSignupRequest[]),
         listClinics(),
         listPlatformConfigs(),
         listAuditLogs(),
@@ -291,6 +305,7 @@ export function AdminPortal({
         listDoctorSettlementsForAdmin().catch(() => [] as DoctorSettlement[]),
       ]);
       setDoctors(docs);
+      setDoctorRequests(dReqs);
       setClinics(clns);
       const mergedConfigs = (['EG', 'AE', 'SA'] as CountryCode[]).map((c) => {
         const found = cfgs.find((item) => item.country === c) || BUNDLED_SAFETY_CONFIG[c];
@@ -470,6 +485,9 @@ export function AdminPortal({
     (s) => s.status === 'active' && Date.parse(s.expiresAt) > nowMs
   );
   const pendingPayments = payments.filter((p) => p.status === 'pending');
+  const pendingDoctorRequests = doctorRequests.filter((r) => r.status === 'pending');
+  const pendingVerifyCount =
+    pendingDoctorRequests.length + doctors.filter((d) => d.status === 'pending').length;
   const pendingAdmins = adminMembers.filter((m) => m.status === 'pending');
   const activeAdmins = adminMembers.filter((m) => m.status === 'active');
   const revokedAdmins = adminMembers.filter((m) => m.status === 'revoked');
@@ -495,16 +513,15 @@ export function AdminPortal({
           );
           return;
         }
-        await createAdminInvite({
+        await createAdminInviteApi({
           displayName: cleanName,
           contactType: 'email',
           email: cleanContact,
           roleLabel: newAdminRoleLabel.trim() || undefined,
-          adminUid,
         });
         setBusyMsg(
           locale === 'ar'
-            ? `تم إنشاء اعتماد مسبق للبريد ${cleanContact} — يتفعّل تلقائيًا عند الدخول بحساب Admin.`
+            ? `تم إنشاء اعتماد مسبق للبريد ${cleanContact} — يتفعّل تلقائيًا عند تسجيل الدخول الموحد.`
             : `Pre-approved admin invite created for ${cleanContact}.`
         );
       } else if (adminCreateMode === 'phone') {
@@ -516,12 +533,11 @@ export function AdminPortal({
           );
           return;
         }
-        await createAdminInvite({
+        await createAdminInviteApi({
           displayName: cleanName,
           contactType: 'phone',
           phone: cleanContact,
           roleLabel: newAdminRoleLabel.trim() || undefined,
-          adminUid,
         });
         setBusyMsg(
           locale === 'ar'
@@ -551,13 +567,7 @@ export function AdminPortal({
       setNewAdminRoleLabel('');
       await loadAll();
     } catch (e) {
-      setAdminActionError(
-        e instanceof Error
-          ? e.message
-          : locale === 'ar'
-          ? 'تعذر حفظ المسؤول الجديد.'
-          : 'Failed to save new admin.'
-      );
+      setAdminActionError(formatAuthApiError(e, locale));
     } finally {
       setSavingNewAdmin(false);
     }
@@ -617,7 +627,7 @@ export function AdminPortal({
               label: locale === 'ar' ? 'عمولات الأطباء' : 'Commissions',
               badge: doctorCommissions.filter((c) => c.status === 'held').length,
             },
-            { id: 'verify' as const, label: t(locale, 'A2_verifyTab') },
+            { id: 'verify' as const, label: t(locale, 'A2_verifyTab'), badge: pendingVerifyCount },
             {
               id: 'admins' as const,
               label: locale === 'ar' ? 'المسؤولون' : 'Admins',
@@ -1563,71 +1573,233 @@ export function AdminPortal({
             </div>
           )}
 
-          {/* A2 Doctor Verification */}
+          {/* A2 Doctor Signup Requests & Registered Doctor Verification */}
           {tab === 'verify' && (
-            <Card className="space-y-4">
-              <h3 className="font-semibold flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-[var(--primary)]" strokeWidth={1.75} />
-                <span>{t(locale, 'A2_verifyTab')}</span>
-              </h3>
-              {doctors.length === 0 ? (
-                <p className="text-sm text-[var(--mute)]">
-                  {locale === 'ar' ? 'لا يوجد أطباء مسجلون بعد.' : 'No registered doctors yet.'}
-                </p>
-              ) : (
-                <div className="divide-y divide-[var(--line)]">
-                  {doctors.map((d) => {
-                    const activeCount = doctorLinkCounts.get(d.uid)?.active || 0;
-                    return (
-                      <div key={d.uid} className="py-3.5 flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                          <div className="font-semibold">د. {d.displayName}</div>
-                          <div className="text-xs text-[var(--mute)]">
-                            {d.clinicName} · <span className="font-code">{d.licenseNo}</span> ({d.authority}) · {d.country} ·{' '}
-                            <span>
-                              {activeCount} {locale === 'ar' ? 'مرضى مرتبطين' : 'linked patients'}
+            <div className="space-y-6">
+              {/* Pre-Auth Doctor Signup Requests Queue */}
+              <Card className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-semibold flex items-center gap-2">
+                      <UserPlus className="w-5 h-5 text-[var(--primary)]" strokeWidth={1.75} />
+                      <span>
+                        {locale === 'ar'
+                          ? `طلبات تسجيل الأطباء الجديدة (${pendingDoctorRequests.length} معلّقة)`
+                          : `New Doctor Signup Requests (${pendingDoctorRequests.length} pending)`}
+                      </span>
+                    </h3>
+                    <p className="text-xs text-[var(--mute)] mt-0.5">
+                      {locale === 'ar'
+                        ? 'عند الموافقة يُضاف هذا البريد ورقم الموبايل كحساب طبيب (وليس عميلًا) عند تسجيل دخوله الأول.'
+                        : 'Approving grants Doctor portal access (not Client) automatically when this email or mobile signs in.'}
+                    </p>
+                  </div>
+                </div>
+
+                {docReqError && (
+                  <div className="px-3.5 py-2.5 rounded-[12px] bg-[var(--danger)]/10 border border-[var(--danger)]/35 text-xs text-[var(--danger)] font-medium">
+                    {docReqError}
+                  </div>
+                )}
+
+                {doctorRequests.length === 0 ? (
+                  <p className="text-sm text-[var(--mute)]">
+                    {locale === 'ar'
+                      ? 'لا توجد طلبات تسجيل أطباء جديدة حتى الآن.'
+                      : 'No doctor signup requests submitted yet.'}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--line)]">
+                    {doctorRequests.map((req) => (
+                      <div key={req.id} className="py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div className="space-y-1 min-w-0">
+                          <div className="font-semibold flex items-center gap-2 flex-wrap">
+                            <span>د. {req.displayName}</span>
+                            <span
+                              className={`text-[11px] font-medium px-2.5 py-0.5 rounded-full ${
+                                req.status === 'pending'
+                                  ? 'bg-[var(--warm-soft)] text-[var(--warm)]'
+                                  : req.status === 'approved'
+                                  ? 'bg-[var(--safe-soft)] text-[var(--safe)]'
+                                  : 'bg-[var(--danger)]/15 text-[var(--danger)]'
+                              }`}
+                            >
+                              {req.status === 'pending'
+                                ? locale === 'ar'
+                                  ? 'قيد المراجعة'
+                                  : 'Pending'
+                                : req.status === 'approved'
+                                ? locale === 'ar'
+                                  ? 'معتمد'
+                                  : 'Approved'
+                                : locale === 'ar'
+                                ? 'مرفوض'
+                                : 'Rejected'}
                             </span>
+                            {req.approvedUid && (
+                              <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--primary-soft)] text-[var(--primary)]">
+                                {locale === 'ar' ? 'تم التفعيل' : 'Activated'}
+                              </span>
+                            )}
                           </div>
+                          <div className="text-xs text-[var(--ink-2)] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span>{req.clinicName}</span>
+                            <span>·</span>
+                            <span className="font-code">{req.licenseNo}</span>
+                            <span>({req.authority})</span>
+                            <span>·</span>
+                            <span className="font-code">{req.country}</span>
+                          </div>
+                          <div className="text-xs text-[var(--mute)] font-code flex flex-wrap gap-x-3" dir="ltr">
+                            <span>{req.email}</span>
+                            <span>{req.phone}</span>
+                          </div>
+                          {req.rejectionReason && (
+                            <div className="text-xs text-[var(--danger)]">{req.rejectionReason}</div>
+                          )}
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-[var(--bg)] border border-[var(--line)]">
-                            {d.status}
-                          </span>
-                          {d.status !== 'verified' && (
+
+                        {req.status === 'pending' && (
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <input
+                              type="text"
+                              value={docRejectReasons[req.id] || ''}
+                              onChange={(e) =>
+                                setDocRejectReasons((prev) => ({ ...prev, [req.id]: e.target.value }))
+                              }
+                              placeholder={locale === 'ar' ? 'سبب الرفض (اختياري)' : 'Rejection reason (optional)'}
+                              className="min-h-[38px] px-3 rounded-[10px] border border-[var(--line)] bg-[var(--bg)] text-xs w-44"
+                            />
                             <Button
                               variant="primary"
-                              className="min-h-[40px] px-3 text-sm"
+                              className="min-h-[38px] px-3 text-xs"
+                              disabled={docReqBusyId === req.id}
                               onClick={async () => {
-                                await verifyOrRejectDoctor(d.uid, adminUid, true);
-                                notifyEvent({ type: 'doctor_verification_result', doctorUid: d.uid });
-                                await loadAll();
+                                setDocReqError('');
+                                setDocReqBusyId(req.id);
+                                try {
+                                  await reviewDoctorSignupRequestApi({
+                                    requestId: req.id,
+                                    decision: 'approved',
+                                  });
+                                  setBusyMsg(
+                                    locale === 'ar'
+                                      ? `تمت الموافقة على تسجيل د. ${req.displayName} كطبيب معتمد.`
+                                      : `Approved Dr. ${req.displayName} as a verified Doctor.`
+                                  );
+                                  await loadAll();
+                                } catch (e) {
+                                  setDocReqError(formatAuthApiError(e, locale));
+                                } finally {
+                                  setDocReqBusyId(null);
+                                }
                               }}
                             >
                               <Check className="w-4 h-4" strokeWidth={1.75} />
-                              <span>{locale === 'ar' ? 'اعتماد' : 'Verify'}</span>
+                              <span>{locale === 'ar' ? 'موافقة واعتماد' : 'Approve Doctor'}</span>
                             </Button>
-                          )}
-                          {d.status === 'pending' && (
                             <Button
                               variant="danger"
-                              className="min-h-[40px] px-3 text-sm"
+                              className="min-h-[38px] px-3 text-xs"
+                              disabled={docReqBusyId === req.id}
                               onClick={async () => {
-                                await verifyOrRejectDoctor(d.uid, adminUid, false, 'License mismatch');
-                                notifyEvent({ type: 'doctor_verification_result', doctorUid: d.uid });
-                                await loadAll();
+                                setDocReqError('');
+                                setDocReqBusyId(req.id);
+                                try {
+                                  await reviewDoctorSignupRequestApi({
+                                    requestId: req.id,
+                                    decision: 'rejected',
+                                    reason: docRejectReasons[req.id]?.trim() || undefined,
+                                  });
+                                  setBusyMsg(
+                                    locale === 'ar'
+                                      ? `تم رفض طلب د. ${req.displayName}.`
+                                      : `Rejected signup request for ${req.displayName}.`
+                                  );
+                                  await loadAll();
+                                } catch (e) {
+                                  setDocReqError(formatAuthApiError(e, locale));
+                                } finally {
+                                  setDocReqBusyId(null);
+                                }
                               }}
                             >
                               <X className="w-4 h-4" strokeWidth={1.75} />
                               <span>{locale === 'ar' ? 'رفض' : 'Reject'}</span>
                             </Button>
-                          )}
-                        </div>
+                          </div>
+                        )}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </Card>
+                    ))}
+                  </div>
+                )}
+              </Card>
+
+              {/* Existing Registered Doctor Profiles */}
+              <Card className="space-y-4">
+                <h3 className="font-semibold flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-[var(--primary)]" strokeWidth={1.75} />
+                  <span>{locale === 'ar' ? 'الأطباء المسجلون' : 'Registered Doctor Profiles'}</span>
+                </h3>
+                {doctors.length === 0 ? (
+                  <p className="text-sm text-[var(--mute)]">
+                    {locale === 'ar' ? 'لا يوجد أطباء مسجلون بعد.' : 'No registered doctors yet.'}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--line)]">
+                    {doctors.map((d) => {
+                      const activeCount = doctorLinkCounts.get(d.uid)?.active || 0;
+                      return (
+                        <div key={d.uid} className="py-3.5 flex flex-wrap items-center justify-between gap-4">
+                          <div>
+                            <div className="font-semibold">د. {d.displayName}</div>
+                            <div className="text-xs text-[var(--mute)]">
+                              {d.clinicName} · <span className="font-code">{d.licenseNo}</span> ({d.authority}) · {d.country} ·{' '}
+                              <span>
+                                {activeCount} {locale === 'ar' ? 'مرضى مرتبطين' : 'linked patients'}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-[var(--bg)] border border-[var(--line)]">
+                              {d.status}
+                            </span>
+                            {d.status !== 'verified' && (
+                              <Button
+                                variant="primary"
+                                className="min-h-[40px] px-3 text-sm"
+                                onClick={async () => {
+                                  await verifyOrRejectDoctor(d.uid, adminUid, true);
+                                  notifyEvent({ type: 'doctor_verification_result', doctorUid: d.uid });
+                                  await loadAll();
+                                }}
+                              >
+                                <Check className="w-4 h-4" strokeWidth={1.75} />
+                                <span>{locale === 'ar' ? 'اعتماد' : 'Verify'}</span>
+                              </Button>
+                            )}
+                            {d.status === 'pending' && (
+                              <Button
+                                variant="danger"
+                                className="min-h-[40px] px-3 text-sm"
+                                onClick={async () => {
+                                  await verifyOrRejectDoctor(d.uid, adminUid, false, 'License mismatch');
+                                  notifyEvent({ type: 'doctor_verification_result', doctorUid: d.uid });
+                                  await loadAll();
+                                }}
+                              >
+                                <X className="w-4 h-4" strokeWidth={1.75} />
+                                <span>{locale === 'ar' ? 'رفض' : 'Reject'}</span>
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
+            </div>
           )}
 
           {/* A4 Admin Team Creation, Invites & Access Approvals */}
@@ -1646,8 +1818,8 @@ export function AdminPortal({
                   </h3>
                   <span className="text-xs text-[var(--mute)]">
                     {locale === 'ar'
-                      ? 'أي شخص يسجّل دخول كـ Admin بدون اعتماد مسبق يظهر هنا للموافقة'
-                      : 'Users requesting Admin access without pre-approval appear here'}
+                      ? 'الحسابات المضافة مسبقًا تتعرّف تلقائيًا عند تسجيل الدخول الموحد دون أي زر خاص'
+                      : 'Pre-approved admins are recognized automatically on unified sign-in'}
                   </span>
                 </div>
 
@@ -1988,8 +2160,12 @@ export function AdminPortal({
                               variant="secondary"
                               className="min-h-[34px] px-3 text-xs text-[var(--danger)]"
                               onClick={async () => {
-                                await revokeAdminInvite(inv.id, adminUid);
-                                await loadAll();
+                                try {
+                                  await revokeAdminInviteApi(inv.id);
+                                  await loadAll();
+                                } catch (e) {
+                                  setAdminActionError(formatAuthApiError(e, locale));
+                                }
                               }}
                             >
                               <X className="w-3.5 h-3.5" />

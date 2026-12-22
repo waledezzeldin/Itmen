@@ -8,3 +8,5 @@ tests
 docs
 *.md
 *.xlsx
+dist-server
+itmen-android

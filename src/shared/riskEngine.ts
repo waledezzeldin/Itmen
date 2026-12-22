@@ -1,5 +1,5 @@
-import { CheckinAnswer, DailyCheckin, DeterministicScores, RiskLevel } from './types';
-import { QUESTION_BANK } from './questionBank';
+import type { CheckinAnswer, DailyCheckin, DeterministicScores, RiskLevel } from './types.ts';
+import { QUESTION_BANK } from './questionBank.ts';
 
 // Deterministic explicit self-harm keywords (Arabic + English)
 const RED_KEYWORDS = [

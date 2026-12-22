@@ -1,6 +1,6 @@
-import { QUESTION_BANK } from './questionBank';
-import { assessRiskRules, combineRisk, scoreAssessment } from './riskEngine';
-import { resolveEffectiveMedicationForDate } from './medications';
+import { QUESTION_BANK } from './questionBank.ts';
+import { assessRiskRules, combineRisk, scoreAssessment } from './riskEngine.ts';
+import { resolveEffectiveMedicationForDate } from './medications.ts';
 import type {
   Appointment,
   ChatMessage,
@@ -21,7 +21,7 @@ import type {
   RelativeReport,
   RiskLevel,
   SubjectConsent,
-} from './types';
+} from './types.ts';
 
 export interface DemoPersonaBundle {
   uid: string;

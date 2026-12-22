@@ -1,4 +1,4 @@
-import { ProtocolModuleId, QuestionnaireId, QuestionnaireResult } from './types';
+import type { ProtocolModuleId, QuestionnaireId, QuestionnaireResult } from './types.ts';
 
 /**
  * Periodic validated questionnaires, taken outside the daily check-in.

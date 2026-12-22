@@ -5,6 +5,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   linkWithCredential,
+  linkWithPhoneNumber,
   RecaptchaVerifier,
   signInWithEmailAndPassword,
   signInWithPhoneNumber,
@@ -21,7 +22,7 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export { RecaptchaVerifier, signInWithPhoneNumber };
+export { linkWithPhoneNumber, RecaptchaVerifier, signInWithPhoneNumber };
 export type { ConfirmationResult };
 
 export function phoneToAliasEmail(e164Phone: string): string {
@@ -103,14 +104,32 @@ export function formatFirebaseAuthError(
       ? 'كلمة المرور ضعيفة جدًا. استخدم 6 أحرف أو أرقام على الأقل.'
       : 'Password is too weak. Please enter at least 6 characters.';
   }
-  if (code === 'auth/credential-already-in-use' || code === 'auth/email-already-in-use') {
+  if (
+    code === 'auth/credential-already-in-use' ||
+    code === 'auth/account-exists-with-different-credential' ||
+    code === 'auth/email-already-in-use'
+  ) {
+    if (context === 'phone') {
+      return locale === 'ar'
+        ? 'رقم الموبايل هذا مرتبط بالفعل بحساب آخر في النظام. استخدم رقمًا آخر أو سجّل الدخول بهذا الرقم.'
+        : 'This mobile number is already linked to another account. Use a different number or sign in with that phone.';
+    }
     return locale === 'ar'
       ? 'هذا الرقم مرتبط بالفعل بكلمة مرور سابقة. يمكنك الدخول بكلمة المرور أو استعادتها عبر OTP.'
       : 'This phone number already has a password linked. Sign in with your password or reset it via OTP.';
   }
+  if (code === 'auth/provider-already-linked') {
+    return locale === 'ar'
+      ? 'هذا الحساب مرتبط برقم موبايل بالفعل.'
+      : 'This account already has a phone number linked.';
+  }
   if (code === 'auth/requires-recent-login') {
     return locale === 'ar'
-      ? 'يرجى تأكيد رمز OTP مرة أخرى لتحديث كلمة المرور.'
+      ? context === 'phone'
+        ? 'يرجى تسجيل الخروج والدخول بجوجل مرة أخرى ثم تأكيد رقم الموبايل.'
+        : 'يرجى تأكيد رمز OTP مرة أخرى لتحديث كلمة المرور.'
+      : context === 'phone'
+      ? 'Please sign out and sign in with Google again before confirming your phone number.'
       : 'Please verify a fresh OTP code to update your password.';
   }
   if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {

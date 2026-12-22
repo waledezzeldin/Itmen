@@ -13,22 +13,48 @@ import {
   KeyRound,
   AlertCircle,
   RefreshCw,
-  User,
   Stethoscope,
-  Shield,
   Lock,
   Eye,
   EyeOff,
+  CheckCircle2,
+  Info,
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  Mail,
+  FileBadge,
 } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import {
   auth,
   ConfirmationResult,
   formatFirebaseAuthError,
+  linkWithPhoneNumber,
   RecaptchaVerifier,
 } from '../lib/firebase';
+import {
+  AuthApiError,
+  checkPhoneBeforeOtpApi,
+  formatAuthApiError,
+  submitDoctorSignupRequestApi,
+} from '../lib/authApi';
+import {
+  isSyntheticPhoneEmail,
+  isValidE164Phone,
+  isValidEmail,
+  normalizeEmail,
+  normalizePhoneE164Input,
+} from '../shared/identity';
 import { BUNDLED_SAFETY_CONFIG, CONSENT_VERSION, COUNTRY_META } from '../shared/safetyConfig';
 import { setAddressForm, t } from '../shared/i18n';
-import { AddressForm, CountryCode, Dialect, Locale, LoginRole } from '../shared/types';
+import {
+  AddressForm,
+  CountryCode,
+  Dialect,
+  DoctorSignupRequest,
+  Locale,
+} from '../shared/types';
 import { Button, Card, CheckinProgress } from '../components/ui';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 
@@ -39,24 +65,14 @@ const DIAL_PRESETS = [
   { code: '+', labelAr: 'دولة أخرى (+)', labelEn: 'Other (+)' },
 ] as const;
 
-function normalizePhoneE164(dialCode: string, rawInput: string): string {
-  const digits = rawInput.replace(/[^\d]/g, '');
-  if (!digits) return '';
-  if (dialCode === '+') {
-    return `+${digits}`;
-  }
-  const stripped = digits.startsWith('0') ? digits.slice(1) : digits;
-  const dialDigits = dialCode.replace('+', '');
-  if (stripped.startsWith(dialDigits) && stripped.length >= dialDigits.length + 8) {
-    return `+${stripped}`;
-  }
-  return `${dialCode}${stripped}`;
-}
+const DEFAULT_AUTHORITY_BY_COUNTRY: Record<CountryCode, { ar: string; en: string }> = {
+  EG: { ar: 'نقابة أطباء مصر', en: 'Egyptian Medical Syndicate' },
+  AE: { ar: 'هيئة الصحة (DHA / DOH)', en: 'UAE Health Authority (DHA / DOH)' },
+  SA: { ar: 'الهيئة السعودية للتخصصات الصحية (SCFHS)', en: 'Saudi Commission for Health Specialties (SCFHS)' },
+};
 
 export function WelcomeScreen({
   locale,
-  selectedRole,
-  onSelectRole,
   onToggleLocale,
   onSignInGoogle,
   onSignInPhonePassword,
@@ -67,8 +83,6 @@ export function WelcomeScreen({
   onClearAuthError,
 }: {
   locale: Locale;
-  selectedRole: LoginRole;
-  onSelectRole: (role: LoginRole) => void;
   onToggleLocale: () => void;
   onSignInGoogle: () => void;
   onSignInPhonePassword: (e164Phone: string, password: string) => Promise<void>;
@@ -82,6 +96,7 @@ export function WelcomeScreen({
   authError?: string;
   onClearAuthError?: () => void;
 }) {
+  const [viewMode, setViewMode] = useState<'login' | 'doctor_request'>('login');
   const [phoneAuthMode, setPhoneAuthMode] = useState<'password' | 'otp'>('password');
   const [isResetPasswordFlow, setIsResetPasswordFlow] = useState(false);
   const [dialCode, setDialCode] = useState<string>('+20');
@@ -94,8 +109,25 @@ export function WelcomeScreen({
   const [sendingOtp, setSendingOtp] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(0);
   const [localError, setLocalError] = useState('');
+  const [switchedNotice, setSwitchedNotice] = useState('');
   const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
   const recaptchaHostRef = useRef<HTMLDivElement | null>(null);
+
+  // Doctor Signup Request Form State
+  const [docName, setDocName] = useState('');
+  const [docEmail, setDocEmail] = useState('');
+  const [docCountry, setDocCountry] = useState<CountryCode>('EG');
+  const [docDialCode, setDocDialCode] = useState<string>('+20');
+  const [docPhoneInput, setDocPhoneInput] = useState('');
+  const [docLicenseNo, setDocLicenseNo] = useState('');
+  const [docAuthority, setDocAuthority] = useState(
+    locale === 'ar' ? DEFAULT_AUTHORITY_BY_COUNTRY.EG.ar : DEFAULT_AUTHORITY_BY_COUNTRY.EG.en
+  );
+  const [docAuthorityEdited, setDocAuthorityEdited] = useState(false);
+  const [docClinicName, setDocClinicName] = useState('');
+  const [docSubmitting, setDocSubmitting] = useState(false);
+  const [docError, setDocError] = useState('');
+  const [submittedDoctorRequest, setSubmittedDoctorRequest] = useState<DoctorSignupRequest | null>(null);
 
   useEffect(() => {
     if (resendSeconds <= 0) return;
@@ -131,9 +163,10 @@ export function WelcomeScreen({
 
   const handleRequestOtp = async () => {
     setLocalError('');
+    setSwitchedNotice('');
     onClearAuthError?.();
-    const e164 = normalizePhoneE164(dialCode, phoneInput);
-    if (!/^\+[1-9]\d{7,14}$/.test(e164)) {
+    const e164 = normalizePhoneE164Input(dialCode, phoneInput);
+    if (!isValidE164Phone(e164)) {
       setLocalError(
         locale === 'ar'
           ? 'اكتب رقم موبايل صحيح (مثال: 01012345678 لمصر أو الرقم كامل بكود الدولة).'
@@ -145,6 +178,44 @@ export function WelcomeScreen({
     setSendingOtp(true);
     let sentViaFirebase = false;
     try {
+      // CRITICAL: Check registration status BEFORE invoking Firebase Phone OTP
+      const intent: 'signup' | 'reset' = isResetPasswordFlow ? 'reset' : 'signup';
+      const preCheck = await checkPhoneBeforeOtpApi(e164, intent);
+
+      if (!preCheck.canSendOtp) {
+        if (preCheck.blockedReason === 'already_registered') {
+          clearRecaptcha();
+          setConfirmation(null);
+          setOtpCode('');
+          setPhoneAuthMode('password');
+          setIsResetPasswordFlow(false);
+          setSwitchedNotice(
+            locale === 'ar'
+              ? 'هذا الرقم مسجل بالفعل في النظام. تم تحويلك تلقائيًا لتسجيل الدخول بكلمة المرور بدون إرسال OTP — أدخل كلمة المرور أو اضغط «نسيت كلمة المرور؟».'
+              : 'This phone number is already registered. You were routed straight to Password Sign-In without sending an OTP — enter your password or tap "Forgot password?".'
+          );
+          return;
+        }
+        if (preCheck.blockedReason === 'pending_doctor_request') {
+          clearRecaptcha();
+          setLocalError(
+            locale === 'ar'
+              ? 'يوجد طلب تسجيل طبيب قيد المراجعة من الإدارة لهذا الرقم. انتظر موافقة المسؤول أولًا قبل تفعيل الحساب.'
+              : 'A Doctor Signup Request for this phone number is currently awaiting Admin approval. Please wait for approval before signing in.'
+          );
+          return;
+        }
+        if (preCheck.blockedReason === 'not_registered') {
+          clearRecaptcha();
+          setLocalError(
+            locale === 'ar'
+              ? 'هذا الرقم غير مسجل بعد في النظام. اختر «أول مرة (OTP)» لإنشاء حساب جديد.'
+              : 'This phone number is not registered yet. Switch to "First Time (OTP)" to create a new account.'
+          );
+          return;
+        }
+      }
+
       clearRecaptcha();
       const host = recaptchaHostRef.current;
       if (!host) {
@@ -164,7 +235,9 @@ export function WelcomeScreen({
       setResendSeconds(60);
     } catch (e) {
       clearRecaptcha();
-      if (!sentViaFirebase) {
+      if (e instanceof AuthApiError) {
+        setLocalError(formatAuthApiError(e, locale));
+      } else if (!sentViaFirebase) {
         setLocalError(formatFirebaseAuthError(e, locale, 'phone'));
       }
     } finally {
@@ -174,9 +247,10 @@ export function WelcomeScreen({
 
   const handlePasswordSignIn = async () => {
     setLocalError('');
+    setSwitchedNotice('');
     onClearAuthError?.();
-    const e164 = normalizePhoneE164(dialCode, phoneInput);
-    if (!/^\+[1-9]\d{7,14}$/.test(e164)) {
+    const e164 = normalizePhoneE164Input(dialCode, phoneInput);
+    if (!isValidE164Phone(e164)) {
       setLocalError(
         locale === 'ar'
           ? 'اكتب رقم موبايل صحيح (مثال: 01012345678 لمصر أو الرقم كامل بكود الدولة).'
@@ -211,7 +285,85 @@ export function WelcomeScreen({
     await onVerifyPhoneOtp(confirmation, cleanOtp, isResetPasswordFlow);
   };
 
+  const handleDoctorCountrySelect = (c: CountryCode) => {
+    setDocCountry(c);
+    setDocDialCode(COUNTRY_META[c].dialCode);
+    if (!docAuthorityEdited) {
+      setDocAuthority(
+        locale === 'ar' ? DEFAULT_AUTHORITY_BY_COUNTRY[c].ar : DEFAULT_AUTHORITY_BY_COUNTRY[c].en
+      );
+    }
+  };
+
+  const handleSubmitDoctorRequest = async () => {
+    setDocError('');
+    const cleanName = docName.trim();
+    const cleanEmail = normalizeEmail(docEmail);
+    const e164Phone = normalizePhoneE164Input(docDialCode, docPhoneInput);
+    const cleanLicense = docLicenseNo.trim();
+    const cleanAuthority = docAuthority.trim();
+    const cleanClinic = docClinicName.trim();
+
+    if (cleanName.length < 2) {
+      setDocError(locale === 'ar' ? 'أدخل الاسم الكامل للطبيب.' : 'Please enter your full name.');
+      return;
+    }
+    if (!isValidEmail(cleanEmail) || isSyntheticPhoneEmail(cleanEmail)) {
+      setDocError(
+        locale === 'ar'
+          ? 'أدخل بريد إلكتروني صحيح (يُستخدم لاحقًا عند تسجيل الدخول كطبيب).'
+          : 'Enter a valid email address (used later for Doctor sign-in).'
+      );
+      return;
+    }
+    if (!isValidE164Phone(e164Phone)) {
+      setDocError(
+        locale === 'ar'
+          ? 'أدخل رقم موبايل صحيح بكود الدولة.'
+          : 'Enter a valid mobile phone number with country code.'
+      );
+      return;
+    }
+    if (cleanLicense.length < 2) {
+      setDocError(
+        locale === 'ar' ? 'أدخل رقم الترخيص الطبي.' : 'Medical license number is required.'
+      );
+      return;
+    }
+    if (cleanAuthority.length < 2) {
+      setDocError(
+        locale === 'ar' ? 'أدخل الجهة المانحة للترخيص.' : 'Issuing authority is required.'
+      );
+      return;
+    }
+    if (cleanClinic.length < 2) {
+      setDocError(
+        locale === 'ar' ? 'أدخل اسم العيادة أو المستشفى.' : 'Clinic or hospital name is required.'
+      );
+      return;
+    }
+
+    setDocSubmitting(true);
+    try {
+      const res = await submitDoctorSignupRequestApi({
+        displayName: cleanName,
+        email: cleanEmail,
+        phone: e164Phone,
+        country: docCountry,
+        licenseNo: cleanLicense,
+        authority: cleanAuthority,
+        clinicName: cleanClinic,
+      });
+      setSubmittedDoctorRequest(res.request);
+    } catch (e) {
+      setDocError(formatAuthApiError(e, locale));
+    } finally {
+      setDocSubmitting(false);
+    }
+  };
+
   const visibleError = localError || authError;
+  const BackChevron = locale === 'ar' ? ArrowRight : ArrowLeft;
 
   return (
     <div className="min-h-screen flex flex-col justify-between bg-[var(--bg)] text-[var(--ink)] p-5 sm:p-6">
@@ -258,417 +410,614 @@ export function WelcomeScreen({
           <p className="text-[18px] text-[var(--ink-2)] leading-relaxed">{t(locale, 'S01_tagline')}</p>
         </div>
 
-        {/* Role Selector Card: Client / Doctor / Admin */}
-        <Card className="space-y-3.5">
-          <div className="space-y-0.5">
-            <h2 className="text-base font-bold">
-              {locale === 'ar' ? 'اختر نوع الحساب قبل الدخول' : 'How are you signing in today?'}
-            </h2>
-            <p className="text-xs text-[var(--mute)]">
-              {locale === 'ar'
-                ? 'سيتم توجيهك للواجهة المناسبة لدورك مباشرة بعد تسجيل الدخول'
-                : 'You will be routed directly to the interface tailored to your role'}
-            </p>
-          </div>
+        {viewMode === 'doctor_request' ? (
+          <Card className="space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-[12px] bg-[var(--sage-soft)] text-[var(--sage)] flex items-center justify-center shrink-0">
+                  <Stethoscope className="w-5 h-5" strokeWidth={1.85} />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold">
+                    {locale === 'ar' ? 'طلب تسجيل طبيب جديد' : 'Doctor Signup Request'}
+                  </h2>
+                  <p className="text-xs text-[var(--mute)]">
+                    {locale === 'ar'
+                      ? 'يتم مراجعة الطلب من الإدارة لإضافة بريدك ورقمك كحساب طبيب معتمد'
+                      : 'Reviewed by Admin to provision your verified Doctor email & mobile number'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('login');
+                  setDocError('');
+                }}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--primary)] px-3 py-1.5 rounded-full border border-[var(--line)] bg-[var(--bg)] hover:border-[var(--primary)]/50 cursor-pointer shrink-0"
+              >
+                <BackChevron className="w-3.5 h-3.5" />
+                <span>{locale === 'ar' ? 'العودة للدخول' : 'Back to Login'}</span>
+              </button>
+            </div>
 
-          <div className="grid grid-cols-3 gap-2.5">
-            {(
-              [
-                {
-                  id: 'client' as LoginRole,
-                  icon: User,
-                  labelAr: 'عميل / متابعة',
-                  labelEn: 'Client',
-                  subAr: 'متابعة يومية أو قريب',
-                  subEn: 'Patient or family',
-                  softVar: 'var(--primary-soft)',
-                  accentVar: 'var(--primary)',
-                },
-                {
-                  id: 'doctor' as LoginRole,
-                  icon: Stethoscope,
-                  labelAr: 'طبيب',
-                  labelEn: 'Doctor',
-                  subAr: 'إدارة ومتابعة المرضى',
-                  subEn: 'Clinical care portal',
-                  softVar: 'var(--sage-soft)',
-                  accentVar: 'var(--sage)',
-                },
-                {
-                  id: 'admin' as LoginRole,
-                  icon: Shield,
-                  labelAr: 'مسؤول النظام',
-                  labelEn: 'Admin',
-                  subAr: 'اعتماد وتشغيل المنصة',
-                  subEn: 'Platform & approvals',
-                  softVar: 'var(--lavender-soft)',
-                  accentVar: 'var(--lavender)',
-                },
-              ] as const
-            ).map((opt) => {
-              const Icon = opt.icon;
-              const active = selectedRole === opt.id;
-              return (
+            {submittedDoctorRequest ? (
+              <div className="space-y-4 pt-1">
+                <div className="p-4 rounded-[16px] bg-[var(--safe-soft)]/60 border border-[var(--safe)]/35 space-y-2.5">
+                  <div className="flex items-center gap-2 font-bold text-[var(--safe)]">
+                    <CheckCircle2 className="w-5 h-5 shrink-0" />
+                    <span>
+                      {locale === 'ar'
+                        ? 'تم إرسال طلب تسجيل الطبيب بنجاح!'
+                        : 'Doctor Signup Request Submitted!'}
+                    </span>
+                  </div>
+                  <p className="text-sm text-[var(--ink-2)] leading-relaxed">
+                    {locale === 'ar'
+                      ? 'تم تسجيل طلبك بانتظار موافقة مسؤول النظام. فور الاعتماد، سجّل الدخول مباشرة من الشاشة الرئيسية باستخدام هذا البريد الإلكتروني أو رقم الموبايل وسيتم توجيهك فورًا لبوابة الطبيب.'
+                      : 'Your application is awaiting Admin review. Once approved, sign in from the main login screen with this email or mobile number and you will be routed directly into the Doctor Portal.'}
+                  </p>
+                  <div className="text-xs bg-[var(--surface)] rounded-[12px] border border-[var(--line)] p-3 space-y-1">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[var(--mute)]">{locale === 'ar' ? 'رقم الطلب:' : 'Reference:'}</span>
+                      <span className="font-code font-semibold" dir="ltr">{submittedDoctorRequest.id}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[var(--mute)]">{locale === 'ar' ? 'البريد:' : 'Email:'}</span>
+                      <span className="font-code" dir="ltr">{submittedDoctorRequest.email}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[var(--mute)]">{locale === 'ar' ? 'الموبايل:' : 'Phone:'}</span>
+                      <span className="font-code" dir="ltr">{submittedDoctorRequest.phone}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-[var(--mute)]">{locale === 'ar' ? 'الترخيص:' : 'License:'}</span>
+                      <span className="font-code" dir="ltr">{submittedDoctorRequest.licenseNo}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <Button
+                  variant="primary"
+                  className="w-full min-h-[48px]"
+                  onClick={() => {
+                    setSubmittedDoctorRequest(null);
+                    setDocName('');
+                    setDocEmail('');
+                    setDocPhoneInput('');
+                    setDocLicenseNo('');
+                    setDocClinicName('');
+                    setViewMode('login');
+                  }}
+                >
+                  {locale === 'ar' ? 'العودة إلى شاشة تسجيل الدخول' : 'Return to Sign In'}
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-3.5 pt-1">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[var(--ink-2)]">
+                    {locale === 'ar' ? 'الاسم الكامل للطبيب / المعالج' : 'Doctor / Therapist Full Name'}
+                  </label>
+                  <input
+                    type="text"
+                    value={docName}
+                    onChange={(e) => setDocName(e.target.value)}
+                    maxLength={80}
+                    placeholder={locale === 'ar' ? 'مثال: د. أحمد محمود' : 'e.g. Dr. Ahmed Mahmoud'}
+                    className="w-full min-h-[46px] px-3.5 rounded-[12px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[var(--ink-2)] flex items-center gap-1.5">
+                    <Mail className="w-3.5 h-3.5 text-[var(--mute)]" />
+                    <span>{locale === 'ar' ? 'البريد الإلكتروني المهني / Google' : 'Email Address (used for Doctor sign-in)'}</span>
+                  </label>
+                  <input
+                    type="email"
+                    dir="ltr"
+                    value={docEmail}
+                    onChange={(e) => setDocEmail(e.target.value)}
+                    maxLength={120}
+                    placeholder="doctor@clinic.com"
+                    className="w-full min-h-[46px] px-3.5 rounded-[12px] border border-[var(--line)] bg-[var(--bg)] font-code text-sm"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[var(--ink-2)]">
+                    {locale === 'ar' ? 'الدولة' : 'Country'}
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(['EG', 'AE', 'SA'] as CountryCode[]).map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => handleDoctorCountrySelect(c)}
+                        className={`min-h-[42px] rounded-[12px] border text-xs font-semibold cursor-pointer transition-colors ${
+                          docCountry === c
+                            ? 'bg-[var(--sage-soft)] border-[var(--sage)] text-[var(--ink)]'
+                            : 'bg-[var(--bg)] border-[var(--line)] text-[var(--ink-2)]'
+                        }`}
+                      >
+                        {locale === 'ar' ? COUNTRY_META[c].nameAr : COUNTRY_META[c].nameEn}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[var(--ink-2)]">
+                    {locale === 'ar' ? 'رقم الموبايل الفريد' : 'Unique Mobile Phone Number'}
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <select
+                      value={docDialCode}
+                      onChange={(e) => setDocDialCode(e.target.value)}
+                      className="sm:col-span-5 min-h-[46px] px-3 rounded-[12px] border border-[var(--line)] bg-[var(--bg)] text-xs font-medium"
+                    >
+                      {DIAL_PRESETS.map((p) => (
+                        <option key={p.code} value={p.code}>
+                          {locale === 'ar' ? p.labelAr : p.labelEn}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      dir="ltr"
+                      value={docPhoneInput}
+                      onChange={(e) => setDocPhoneInput(e.target.value)}
+                      placeholder={docDialCode === '+20' ? '01012345678' : '501234567'}
+                      className="sm:col-span-7 min-h-[46px] px-3.5 rounded-[12px] border border-[var(--line)] bg-[var(--bg)] font-code text-sm"
+                    />
+                  </div>
+                  <p className="text-[11px] text-[var(--mute)]">
+                    {locale === 'ar'
+                      ? 'لا يمكن استخدام نفس رقم الموبايل أو البريد لحساب عميل أو مسؤول آخر.'
+                      : 'Phone and email must be dedicated and not registered to any Client or Admin account.'}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-[var(--ink-2)] flex items-center gap-1.5">
+                      <FileBadge className="w-3.5 h-3.5 text-[var(--mute)]" />
+                      <span>{locale === 'ar' ? 'رقم الترخيص الطبي' : 'License Number'}</span>
+                    </label>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={docLicenseNo}
+                      onChange={(e) => setDocLicenseNo(e.target.value)}
+                      maxLength={40}
+                      placeholder="EG-PSY-48219"
+                      className="w-full min-h-[46px] px-3.5 rounded-[12px] border border-[var(--line)] bg-[var(--bg)] font-code text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-[var(--ink-2)]">
+                      {locale === 'ar' ? 'الجهة المانحة للترخيص' : 'Issuing Authority'}
+                    </label>
+                    <input
+                      type="text"
+                      value={docAuthority}
+                      onChange={(e) => {
+                        setDocAuthorityEdited(true);
+                        setDocAuthority(e.target.value);
+                      }}
+                      maxLength={80}
+                      className="w-full min-h-[46px] px-3.5 rounded-[12px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[var(--ink-2)] flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-[var(--mute)]" />
+                    <span>{locale === 'ar' ? 'اسم العيادة أو المستشفى' : 'Clinic / Hospital Name'}</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={docClinicName}
+                    onChange={(e) => setDocClinicName(e.target.value)}
+                    maxLength={100}
+                    placeholder={locale === 'ar' ? 'عيادة السلام للصحة النفسية' : 'Al-Salam Mental Health Clinic'}
+                    className="w-full min-h-[46px] px-3.5 rounded-[12px] border border-[var(--line)] bg-[var(--bg)] text-sm"
+                  />
+                </div>
+
+                {docError && (
+                  <div className="flex items-start gap-2.5 p-3 rounded-[14px] bg-[var(--danger)]/10 border border-[var(--danger)]/35 text-xs text-[var(--danger)] leading-relaxed">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.85} />
+                    <span>{docError}</span>
+                  </div>
+                )}
+
+                <Button
+                  variant="primary"
+                  className="w-full min-h-[50px]"
+                  disabled={docSubmitting}
+                  onClick={handleSubmitDoctorRequest}
+                >
+                  {docSubmitting
+                    ? t(locale, 'loading')
+                    : locale === 'ar'
+                    ? 'إرسال طلب التسجيل للاعتماد'
+                    : 'Submit Doctor Signup Request'}
+                </Button>
+              </div>
+            )}
+          </Card>
+        ) : (
+          <>
+            {/* Unified Single Login Card: Phone Password / Pre-checked OTP + Google Sign-In */}
+            <Card className="space-y-4">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-[12px] bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center shrink-0">
+                  {phoneAuthMode === 'password' ? (
+                    <Lock className="w-4 h-4" strokeWidth={1.9} />
+                  ) : (
+                    <Smartphone className="w-4 h-4" strokeWidth={1.9} />
+                  )}
+                </div>
+                <div>
+                  <h2 className="text-base font-bold">
+                    {phoneAuthMode === 'password'
+                      ? locale === 'ar'
+                        ? 'تسجيل الدخول الموحد'
+                        : 'Sign In'
+                      : isResetPasswordFlow
+                      ? locale === 'ar'
+                        ? 'استعادة كلمة المرور عبر OTP'
+                        : 'Reset Password via One-Time OTP'
+                      : locale === 'ar'
+                      ? 'إنشاء حساب أو تفعيل الرقم (OTP)'
+                      : 'New Account Verification (OTP)'}
+                  </h2>
+                  <p className="text-xs text-[var(--mute)]">
+                    {locale === 'ar'
+                      ? 'يتعرّف النظام تلقائيًا على نوع حسابك (عميل / طبيب / مسؤول) من بريدك أو رقم موبايلك'
+                      : 'Your role is detected automatically from your verified email or phone number'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Toggle between Password Login & First-Time OTP */}
+              <div className="grid grid-cols-2 p-1 rounded-[12px] bg-[var(--bg)] border border-[var(--line)] gap-1">
                 <button
-                  key={opt.id}
                   type="button"
-                  onClick={() => onSelectRole(opt.id)}
-                  style={
-                    active
-                      ? { backgroundColor: opt.softVar, borderColor: opt.accentVar }
-                      : undefined
-                  }
-                  className={`p-3 rounded-[16px] border text-start cursor-pointer transition-all active:scale-[0.98] flex flex-col gap-1.5 ${
-                    active
-                      ? 'font-semibold'
-                      : 'bg-[var(--bg)] border-[var(--line)] hover:border-[var(--primary)]/40'
+                  onClick={() => {
+                    setPhoneAuthMode('password');
+                    setIsResetPasswordFlow(false);
+                    setConfirmation(null);
+                    setLocalError('');
+                    setSwitchedNotice('');
+                    onClearAuthError?.();
+                    clearRecaptcha();
+                  }}
+                  className={`py-2 px-3 rounded-[9px] text-xs font-semibold cursor-pointer transition-colors ${
+                    phoneAuthMode === 'password'
+                      ? 'bg-[var(--primary)] text-white'
+                      : 'text-[var(--ink-2)]'
                   }`}
                 >
-                  <Icon
-                    className="w-5 h-5"
-                    style={{ color: active ? opt.accentVar : 'var(--mute)' }}
-                    strokeWidth={1.85}
-                  />
-                  <div className="text-sm font-bold text-[var(--ink)]">
-                    {locale === 'ar' ? opt.labelAr : opt.labelEn}
-                  </div>
-                  <div className="text-[11px] leading-snug text-[var(--mute)]">
-                    {locale === 'ar' ? opt.subAr : opt.subEn}
-                  </div>
+                  {locale === 'ar' ? 'دخول بكلمة المرور' : 'Password Login'}
                 </button>
-              );
-            })}
-          </div>
-
-          <div className="text-xs px-3 py-2 rounded-[10px] bg-[var(--bg)] border border-[var(--line)] text-[var(--ink-2)]">
-            {selectedRole === 'client' &&
-              (locale === 'ar'
-                ? 'وضع العميل: تسجيل متابعة المزاج والنوم اليومية أو دعم قريب بدعوة.'
-                : 'Client mode: Daily mood & sleep tracking, or supporting a loved one via invite.')}
-            {selectedRole === 'doctor' &&
-              (locale === 'ar'
-                ? 'وضع الطبيب: تسجيل الترخيص المهني ومراجعة حالات المرضى وتنبيهات الخطر.'
-                : 'Doctor mode: License verification, patient triage, and pre-visit AI summaries.')}
-            {selectedRole === 'admin' &&
-              (locale === 'ar'
-                ? 'وضع المسؤول: يتطلب حسابًا معتمدًا من الإدارة، أو يمكنك إرسال طلب اعتماد بعد الدخول.'
-                : 'Admin mode: Requires an active or pre-approved Admin account (or submit a request after sign-in).')}
-          </div>
-        </Card>
-
-        {/* Phone Login Card: Password (Returning) vs First-Time OTP */}
-        <Card className="space-y-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-[12px] bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center shrink-0">
-              {phoneAuthMode === 'password' ? (
-                <Lock className="w-4 h-4" strokeWidth={1.9} />
-              ) : (
-                <Smartphone className="w-4 h-4" strokeWidth={1.9} />
-              )}
-            </div>
-            <div>
-              <h2 className="text-base font-bold">
-                {phoneAuthMode === 'password'
-                  ? locale === 'ar'
-                    ? 'الدخول برقم الموبايل وكلمة المرور'
-                    : 'Sign in with Phone & Password'
-                  : isResetPasswordFlow
-                  ? locale === 'ar'
-                    ? 'استعادة كلمة المرور عبر OTP'
-                    : 'Reset Password via One-Time OTP'
-                  : locale === 'ar'
-                  ? 'التسجيل لأول مرة برمز OTP'
-                  : 'First-Time Verification (OTP)'}
-              </h2>
-              <p className="text-xs text-[var(--mute)]">
-                {phoneAuthMode === 'password'
-                  ? locale === 'ar'
-                    ? 'للحسابات المسجلة مسبقًا — بدون الحاجة لرسالة OTP'
-                    : 'For returning users — sign in directly without OTP'
-                  : locale === 'ar'
-                  ? 'يُطلب رمز SMS لمرة واحدة فقط ثم ستُنشئ كلمة مرور دائمة'
-                  : 'One-time SMS verification, then you will set your permanent password'}
-              </p>
-            </div>
-          </div>
-
-          {/* Toggle between Password Login & First-Time OTP */}
-          <div className="grid grid-cols-2 p-1 rounded-[12px] bg-[var(--bg)] border border-[var(--line)] gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                setPhoneAuthMode('password');
-                setIsResetPasswordFlow(false);
-                setConfirmation(null);
-                setLocalError('');
-                onClearAuthError?.();
-                clearRecaptcha();
-              }}
-              className={`py-2 px-3 rounded-[9px] text-xs font-semibold cursor-pointer transition-colors ${
-                phoneAuthMode === 'password'
-                  ? 'bg-[var(--primary)] text-white'
-                  : 'text-[var(--ink-2)]'
-              }`}
-            >
-              {locale === 'ar' ? 'دخول بكلمة المرور' : 'Password Login'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setPhoneAuthMode('otp');
-                setIsResetPasswordFlow(false);
-                setConfirmation(null);
-                setLocalError('');
-                onClearAuthError?.();
-              }}
-              className={`py-2 px-3 rounded-[9px] text-xs font-semibold cursor-pointer transition-colors ${
-                phoneAuthMode === 'otp'
-                  ? 'bg-[var(--primary)] text-white'
-                  : 'text-[var(--ink-2)]'
-              }`}
-            >
-              {locale === 'ar' ? 'أول مرة (OTP)' : 'First Time (OTP)'}
-            </button>
-          </div>
-
-          {phoneAuthMode === 'password' ? (
-            <div className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                <select
-                  value={dialCode}
-                  onChange={(e) => setDialCode(e.target.value)}
-                  aria-label={locale === 'ar' ? 'كود الدولة' : 'Country dial code'}
-                  className="sm:col-span-5 min-h-[48px] px-3 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] text-sm font-medium"
-                >
-                  {DIAL_PRESETS.map((p) => (
-                    <option key={p.code} value={p.code}>
-                      {locale === 'ar' ? p.labelAr : p.labelEn}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="tel"
-                  inputMode="tel"
-                  dir="ltr"
-                  value={phoneInput}
-                  onChange={(e) => setPhoneInput(e.target.value)}
-                  placeholder={dialCode === '+20' ? '01012345678' : dialCode === '+' ? '201012345678' : '501234567'}
-                  className="sm:col-span-7 min-h-[48px] px-4 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] font-code text-base"
-                />
-              </div>
-
-              <div className="relative">
-                <Lock className="w-4 h-4 text-[var(--mute)] absolute top-1/2 -translate-y-1/2 start-3.5" />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  value={passwordInput}
-                  onChange={(e) => setPasswordInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !signingIn) {
-                      handlePasswordSignIn();
-                    }
-                  }}
-                  placeholder={locale === 'ar' ? 'كلمة المرور' : 'Password'}
-                  className="w-full min-h-[48px] ps-10 pe-11 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] text-base"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  className="absolute top-1/2 -translate-y-1/2 end-3 text-[var(--mute)] hover:text-[var(--ink)] cursor-pointer p-1"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-
-              <Button
-                variant="primary"
-                className="w-full min-h-[50px] text-[16px]"
-                disabled={signingIn}
-                onClick={handlePasswordSignIn}
-              >
-                {signingIn
-                  ? t(locale, 'loading')
-                  : locale === 'ar'
-                  ? 'تسجيل الدخول'
-                  : 'Sign In'}
-              </Button>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-0.5">
                 <button
                   type="button"
                   onClick={() => {
                     setPhoneAuthMode('otp');
                     setIsResetPasswordFlow(false);
-                    setLocalError('');
-                    onClearAuthError?.();
-                  }}
-                  className="text-[var(--primary)] font-medium cursor-pointer"
-                >
-                  {locale === 'ar' ? 'مستخدم جديد؟ تفعيل الرقم عبر OTP' : 'New number? Verify once with OTP'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPhoneAuthMode('otp');
-                    setIsResetPasswordFlow(true);
-                    setLocalError('');
-                    onClearAuthError?.();
-                  }}
-                  className="text-[var(--mute)] hover:text-[var(--primary)] cursor-pointer"
-                >
-                  {locale === 'ar' ? 'نسيت كلمة المرور؟' : 'Forgot password?'}
-                </button>
-              </div>
-            </div>
-          ) : !confirmation ? (
-            <div className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                <select
-                  value={dialCode}
-                  onChange={(e) => setDialCode(e.target.value)}
-                  aria-label={locale === 'ar' ? 'كود الدولة' : 'Country dial code'}
-                  className="sm:col-span-5 min-h-[48px] px-3 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] text-sm font-medium"
-                >
-                  {DIAL_PRESETS.map((p) => (
-                    <option key={p.code} value={p.code}>
-                      {locale === 'ar' ? p.labelAr : p.labelEn}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="tel"
-                  inputMode="tel"
-                  dir="ltr"
-                  value={phoneInput}
-                  onChange={(e) => setPhoneInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !sendingOtp && !signingIn) {
-                      handleRequestOtp();
-                    }
-                  }}
-                  placeholder={dialCode === '+20' ? '01012345678' : dialCode === '+' ? '201012345678' : '501234567'}
-                  className="sm:col-span-7 min-h-[48px] px-4 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] font-code text-base"
-                />
-              </div>
-              <Button
-                variant="primary"
-                className="w-full min-h-[50px] text-[16px]"
-                disabled={sendingOtp || signingIn}
-                onClick={handleRequestOtp}
-              >
-                {sendingOtp
-                  ? t(locale, 'loading')
-                  : locale === 'ar'
-                  ? 'إرسال رمز التحقق (OTP)'
-                  : 'Send OTP Code'}
-              </Button>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-2)] bg-[var(--bg)] px-3.5 py-2.5 rounded-[12px] border border-[var(--line)]">
-                <span>
-                  {locale === 'ar' ? 'تم إرسال الرمز إلى:' : 'Code sent to:'}{' '}
-                  <strong className="font-code" dir="ltr">
-                    {sentToPhone}
-                  </strong>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
                     setConfirmation(null);
-                    setOtpCode('');
                     setLocalError('');
+                    setSwitchedNotice('');
                     onClearAuthError?.();
-                    clearRecaptcha();
                   }}
-                  className="text-[var(--primary)] font-semibold cursor-pointer"
+                  className={`py-2 px-3 rounded-[9px] text-xs font-semibold cursor-pointer transition-colors ${
+                    phoneAuthMode === 'otp'
+                      ? 'bg-[var(--primary)] text-white'
+                      : 'text-[var(--ink-2)]'
+                  }`}
                 >
-                  {locale === 'ar' ? 'تغيير الرقم' : 'Change'}
+                  {locale === 'ar' ? 'أول مرة (OTP)' : 'First Time (OTP)'}
                 </button>
               </div>
 
-              <div className="relative">
-                <KeyRound className="w-4 h-4 text-[var(--mute)] absolute top-1/2 -translate-y-1/2 start-3.5" />
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  dir="ltr"
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/[^\d]/g, '').slice(0, 6))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !signingIn) {
-                      handleConfirmOtp();
-                    }
-                  }}
-                  placeholder="••••••"
-                  className="w-full min-h-[52px] ps-10 pe-4 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] font-code text-xl tracking-[0.35em] text-center"
-                />
+              {switchedNotice && (
+                <div className="flex items-start gap-2.5 p-3 rounded-[14px] bg-[var(--primary-soft)]/70 border border-[var(--primary)]/35 text-xs text-[var(--ink)] leading-relaxed">
+                  <Info className="w-4 h-4 text-[var(--primary)] shrink-0 mt-0.5" strokeWidth={1.85} />
+                  <span>{switchedNotice}</span>
+                </div>
+              )}
+
+              {phoneAuthMode === 'password' ? (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <select
+                      value={dialCode}
+                      onChange={(e) => setDialCode(e.target.value)}
+                      aria-label={locale === 'ar' ? 'كود الدولة' : 'Country dial code'}
+                      className="sm:col-span-5 min-h-[48px] px-3 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] text-sm font-medium"
+                    >
+                      {DIAL_PRESETS.map((p) => (
+                        <option key={p.code} value={p.code}>
+                          {locale === 'ar' ? p.labelAr : p.labelEn}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      dir="ltr"
+                      value={phoneInput}
+                      onChange={(e) => {
+                        setPhoneInput(e.target.value);
+                        if (switchedNotice) setSwitchedNotice('');
+                      }}
+                      placeholder={dialCode === '+20' ? '01012345678' : dialCode === '+' ? '201012345678' : '501234567'}
+                      className="sm:col-span-7 min-h-[48px] px-4 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] font-code text-base"
+                    />
+                  </div>
+
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-[var(--mute)] absolute top-1/2 -translate-y-1/2 start-3.5" />
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={passwordInput}
+                      onChange={(e) => setPasswordInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !signingIn) {
+                          handlePasswordSignIn();
+                        }
+                      }}
+                      placeholder={locale === 'ar' ? 'كلمة المرور' : 'Password'}
+                      className="w-full min-h-[48px] ps-10 pe-11 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] text-base"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute top-1/2 -translate-y-1/2 end-3 text-[var(--mute)] hover:text-[var(--ink)] cursor-pointer p-1"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+
+                  <Button
+                    variant="primary"
+                    className="w-full min-h-[50px] text-[16px]"
+                    disabled={signingIn}
+                    onClick={handlePasswordSignIn}
+                  >
+                    {signingIn
+                      ? t(locale, 'loading')
+                      : locale === 'ar'
+                      ? 'تسجيل الدخول'
+                      : 'Sign In'}
+                  </Button>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPhoneAuthMode('otp');
+                        setIsResetPasswordFlow(false);
+                        setLocalError('');
+                        setSwitchedNotice('');
+                        onClearAuthError?.();
+                      }}
+                      className="text-[var(--primary)] font-medium cursor-pointer"
+                    >
+                      {locale === 'ar' ? 'مستخدم جديد؟ تفعيل الرقم عبر OTP' : 'New number? Verify once with OTP'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPhoneAuthMode('otp');
+                        setIsResetPasswordFlow(true);
+                        setLocalError('');
+                        setSwitchedNotice('');
+                        onClearAuthError?.();
+                      }}
+                      className="text-[var(--mute)] hover:text-[var(--primary)] cursor-pointer"
+                    >
+                      {locale === 'ar' ? 'نسيت كلمة المرور؟' : 'Forgot password?'}
+                    </button>
+                  </div>
+                </div>
+              ) : !confirmation ? (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <select
+                      value={dialCode}
+                      onChange={(e) => setDialCode(e.target.value)}
+                      aria-label={locale === 'ar' ? 'كود الدولة' : 'Country dial code'}
+                      className="sm:col-span-5 min-h-[48px] px-3 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] text-sm font-medium"
+                    >
+                      {DIAL_PRESETS.map((p) => (
+                        <option key={p.code} value={p.code}>
+                          {locale === 'ar' ? p.labelAr : p.labelEn}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      dir="ltr"
+                      value={phoneInput}
+                      onChange={(e) => setPhoneInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !sendingOtp && !signingIn) {
+                          handleRequestOtp();
+                        }
+                      }}
+                      placeholder={dialCode === '+20' ? '01012345678' : dialCode === '+' ? '201012345678' : '501234567'}
+                      className="sm:col-span-7 min-h-[48px] px-4 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] font-code text-base"
+                    />
+                  </div>
+                  <p className="text-[11px] text-[var(--mute)]">
+                    {isResetPasswordFlow
+                      ? locale === 'ar'
+                        ? 'سيتم التحقق من وجود حسابك أولًا ثم إرسال رمز OTP لإعادة تعيين كلمة المرور.'
+                        : 'We will verify your registered number before sending an OTP to reset your password.'
+                      : locale === 'ar'
+                      ? 'يتم التحقق تلقائيًا قبل إرسال OTP: إذا كان الرقم مسجلًا بالفعل فستُحوّل فورًا لتسجيل الدخول بكلمة المرور.'
+                      : 'Checked automatically before sending SMS: existing numbers route straight to Password Sign-In without sending OTP.'}
+                  </p>
+                  <Button
+                    variant="primary"
+                    className="w-full min-h-[50px] text-[16px]"
+                    disabled={sendingOtp || signingIn}
+                    onClick={handleRequestOtp}
+                  >
+                    {sendingOtp
+                      ? t(locale, 'loading')
+                      : locale === 'ar'
+                      ? 'إرسال رمز التحقق (OTP)'
+                      : 'Send OTP Code'}
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-2)] bg-[var(--bg)] px-3.5 py-2.5 rounded-[12px] border border-[var(--line)]">
+                    <span>
+                      {locale === 'ar' ? 'تم إرسال الرمز إلى:' : 'Code sent to:'}{' '}
+                      <strong className="font-code" dir="ltr">
+                        {sentToPhone}
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmation(null);
+                        setOtpCode('');
+                        setLocalError('');
+                        onClearAuthError?.();
+                        clearRecaptcha();
+                      }}
+                      className="text-[var(--primary)] font-semibold cursor-pointer"
+                    >
+                      {locale === 'ar' ? 'تغيير الرقم' : 'Change'}
+                    </button>
+                  </div>
+
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-[var(--mute)] absolute top-1/2 -translate-y-1/2 start-3.5" />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      dir="ltr"
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value.replace(/[^\d]/g, '').slice(0, 6))}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !signingIn) {
+                          handleConfirmOtp();
+                        }
+                      }}
+                      placeholder="••••••"
+                      className="w-full min-h-[52px] ps-10 pe-4 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] font-code text-xl tracking-[0.35em] text-center"
+                    />
+                  </div>
+
+                  <Button
+                    variant="primary"
+                    className="w-full min-h-[50px] text-[16px]"
+                    disabled={signingIn || sendingOtp}
+                    onClick={handleConfirmOtp}
+                  >
+                    {signingIn
+                      ? t(locale, 'loading')
+                      : locale === 'ar'
+                      ? 'تأكيد الرمز والمتابعة'
+                      : 'Verify OTP & Continue'}
+                  </Button>
+
+                  <div className="flex justify-center">
+                    <button
+                      type="button"
+                      disabled={resendSeconds > 0 || sendingOtp}
+                      onClick={handleRequestOtp}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--primary)] disabled:text-[var(--mute)] cursor-pointer disabled:cursor-default"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>
+                        {resendSeconds > 0
+                          ? locale === 'ar'
+                            ? `إعادة الإرسال بعد ${resendSeconds} ثانية`
+                            : `Resend code in ${resendSeconds}s`
+                          : locale === 'ar'
+                          ? 'إعادة إرسال الرمز'
+                          : 'Resend OTP code'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div ref={recaptchaHostRef} />
+
+              {visibleError && (
+                <div className="flex items-start gap-2.5 p-3 rounded-[14px] bg-[var(--danger)]/10 border border-[var(--danger)]/35 text-xs text-[var(--danger)] leading-relaxed">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.85} />
+                  <span>{visibleError}</span>
+                </div>
+              )}
+
+              <div className="relative py-1 flex items-center gap-3">
+                <div className="h-px flex-1 bg-[var(--line)]" />
+                <span className="text-xs text-[var(--mute)]">{locale === 'ar' ? 'أو' : 'or'}</span>
+                <div className="h-px flex-1 bg-[var(--line)]" />
               </div>
 
               <Button
-                variant="primary"
-                className="w-full min-h-[50px] text-[16px]"
+                variant="secondary"
+                className="w-full min-h-[48px]"
                 disabled={signingIn || sendingOtp}
-                onClick={handleConfirmOtp}
+                onClick={onSignInGoogle}
               >
-                {signingIn
-                  ? t(locale, 'loading')
-                  : locale === 'ar'
-                  ? 'تأكيد الرمز والمتابعة'
-                  : 'Verify OTP & Continue'}
+                {signingIn ? t(locale, 'loading') : t(locale, 'S01_ctaStart')}
               </Button>
+              <PWAInstallButton locale={locale} variant="ghost" className="w-full" />
+            </Card>
 
-              <div className="flex justify-center">
-                <button
-                  type="button"
-                  disabled={resendSeconds > 0 || sendingOtp}
-                  onClick={handleRequestOtp}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--primary)] disabled:text-[var(--mute)] cursor-pointer disabled:cursor-default"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>
-                    {resendSeconds > 0
-                      ? locale === 'ar'
-                        ? `إعادة الإرسال بعد ${resendSeconds} ثانية`
-                        : `Resend code in ${resendSeconds}s`
-                      : locale === 'ar'
-                      ? 'إعادة إرسال الرمز'
-                      : 'Resend OTP code'}
-                  </span>
-                </button>
+            {/* Separate CTA for Healthcare Clinicians (Admin-Approved Doctor Signup Request) */}
+            <Card className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-[var(--sage)]/35 bg-[var(--sage-soft)]/30">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-[12px] bg-[var(--sage-soft)] text-[var(--sage)] flex items-center justify-center shrink-0 mt-0.5">
+                  <Stethoscope className="w-5 h-5" strokeWidth={1.85} />
+                </div>
+                <div className="space-y-0.5">
+                  <div className="text-sm font-bold text-[var(--ink)]">
+                    {locale === 'ar' ? 'هل أنت طبيب نفسي أو معالج؟' : 'Are you a Psychiatrist or Therapist?'}
+                  </div>
+                  <p className="text-xs text-[var(--ink-2)] leading-relaxed">
+                    {locale === 'ar'
+                      ? 'قدّم طلب تسجيل طبيب لاعتماد بريدك ورقمك من الإدارة بدل التسجيل كعميل.'
+                      : 'Submit a Doctor Signup Request for Admin approval to register your email & mobile as a Doctor.'}
+                  </p>
+                </div>
               </div>
-            </div>
-          )}
-
-          <div ref={recaptchaHostRef} />
-
-          {visibleError && (
-            <div className="flex items-start gap-2.5 p-3 rounded-[14px] bg-[var(--danger)]/10 border border-[var(--danger)]/35 text-xs text-[var(--danger)] leading-relaxed">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.85} />
-              <span>{visibleError}</span>
-            </div>
-          )}
-
-          <div className="relative py-1 flex items-center gap-3">
-            <div className="h-px flex-1 bg-[var(--line)]" />
-            <span className="text-xs text-[var(--mute)]">{locale === 'ar' ? 'أو' : 'or'}</span>
-            <div className="h-px flex-1 bg-[var(--line)]" />
-          </div>
-
-          <Button
-            variant="secondary"
-            className="w-full min-h-[48px]"
-            disabled={signingIn || sendingOtp}
-            onClick={onSignInGoogle}
-          >
-            {signingIn ? t(locale, 'loading') : t(locale, 'S01_ctaStart')}
-          </Button>
-          <PWAInstallButton locale={locale} variant="ghost" className="w-full" />
-        </Card>
+              <Button
+                variant="secondary"
+                className="shrink-0 min-h-[44px] border-[var(--sage)]/45 text-[var(--ink)]"
+                onClick={() => {
+                  setLocalError('');
+                  setSwitchedNotice('');
+                  onClearAuthError?.();
+                  setViewMode('doctor_request');
+                }}
+              >
+                <Stethoscope className="w-4 h-4 text-[var(--sage)]" strokeWidth={1.85} />
+                <span>{locale === 'ar' ? 'طلب تسجيل طبيب' : 'Doctor Signup Request'}</span>
+              </Button>
+            </Card>
+          </>
+        )}
 
         <Card className="space-y-3.5">
           <div className="flex items-start gap-3.5">
@@ -1449,6 +1798,342 @@ export function SetPhonePasswordScreen({
           </button>
         </div>
       </Card>
+    </div>
+  );
+}
+
+export function LinkPhoneOtpScreen({
+  user,
+  locale,
+  onToggleLocale,
+  onPhoneVerified,
+  onSignOut,
+}: {
+  user: User;
+  locale: Locale;
+  onToggleLocale: () => void;
+  onPhoneVerified: () => Promise<void>;
+  onSignOut: () => void;
+}) {
+  const [dialCode, setDialCode] = useState<string>('+20');
+  const [phoneInput, setPhoneInput] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [confirmation, setConfirmation] = useState<ConfirmationResult | null>(null);
+  const [sentToPhone, setSentToPhone] = useState('');
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [resendSeconds, setResendSeconds] = useState(0);
+  const [error, setError] = useState('');
+  const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
+  const recaptchaHostRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (resendSeconds <= 0) return;
+    const timer = window.setTimeout(() => setResendSeconds((s) => s - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendSeconds]);
+
+  const clearRecaptcha = () => {
+    try {
+      recaptchaRef.current?.clear();
+    } catch {
+      // Ignore cleanup errors
+    }
+    recaptchaRef.current = null;
+    if (recaptchaHostRef.current) {
+      recaptchaHostRef.current.innerHTML = '';
+    }
+  };
+
+  useEffect(() => clearRecaptcha, []);
+
+  const handleRequestOtp = async () => {
+    setError('');
+    const e164 = normalizePhoneE164Input(dialCode, phoneInput);
+    if (!isValidE164Phone(e164)) {
+      setError(
+        locale === 'ar'
+          ? 'اكتب رقم موبايل صحيح (مثال: 01012345678 لمصر أو الرقم كامل بكود الدولة).'
+          : 'Enter a valid mobile number (e.g. 01012345678 for Egypt or full digits).'
+      );
+      return;
+    }
+
+    setSendingOtp(true);
+    try {
+      const preCheck = await checkPhoneBeforeOtpApi(e164, 'link');
+      if (!preCheck.canSendOtp) {
+        clearRecaptcha();
+        if (preCheck.blockedReason === 'pending_doctor_request') {
+          setError(
+            locale === 'ar'
+              ? 'هذا الرقم مرتبط بطلب تسجيل طبيب قيد المراجعة. استخدم رقمًا آخر.'
+              : 'This phone number belongs to a pending Doctor Signup Request. Please use another number.'
+          );
+        } else {
+          setError(
+            locale === 'ar'
+              ? 'رقم الموبايل هذا مسجل بالفعل لحساب آخر ولا يمكن ربطه بحساب Google هذا. أدخل رقمًا آخر أو سجّل الخروج للدخول برقم الموبايل.'
+              : 'This phone number is already registered to another account and cannot be linked here. Enter a different number or sign out to log in with that phone.'
+          );
+        }
+        return;
+      }
+
+      clearRecaptcha();
+      const host = recaptchaHostRef.current;
+      if (!host) throw new Error('reCAPTCHA container not ready');
+      const mountEl = document.createElement('div');
+      host.appendChild(mountEl);
+      const verifier = new RecaptchaVerifier(auth, mountEl, { size: 'invisible' });
+      recaptchaRef.current = verifier;
+
+      const conf = await linkWithPhoneNumber(user, e164, verifier);
+      setConfirmation(conf);
+      setSentToPhone(e164);
+      setOtpCode('');
+      setResendSeconds(60);
+    } catch (e) {
+      clearRecaptcha();
+      if (e instanceof AuthApiError) {
+        setError(formatAuthApiError(e, locale));
+      } else {
+        setError(formatFirebaseAuthError(e, locale, 'phone'));
+      }
+    } finally {
+      setSendingOtp(false);
+    }
+  };
+
+  const handleConfirmOtp = async () => {
+    if (!confirmation) return;
+    setError('');
+    const cleanOtp = otpCode.replace(/[^\d]/g, '');
+    if (cleanOtp.length !== 6) {
+      setError(
+        locale === 'ar'
+          ? 'أدخل رمز التحقق المكوّن من 6 أرقام.'
+          : 'Please enter the 6-digit verification code.'
+      );
+      return;
+    }
+
+    setVerifying(true);
+    try {
+      await confirmation.confirm(cleanOtp);
+      await user.reload();
+      await onPhoneVerified();
+    } catch (e) {
+      if (e instanceof AuthApiError) {
+        setError(formatAuthApiError(e, locale));
+      } else {
+        setError(formatFirebaseAuthError(e, locale, 'phone'));
+      }
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)] flex flex-col p-5 sm:p-6">
+      <div className="max-w-lg w-full mx-auto flex items-center justify-between mb-6">
+        <div className="flex items-center gap-2.5">
+          <img
+            src="/app-icon-mark.png"
+            alt={t(locale, 'appName')}
+            className="w-8 h-8 rounded-full bg-white p-0.5 ring-1 ring-[var(--line)] object-contain shrink-0"
+          />
+          <span className="text-lg font-bold text-[var(--primary)]">{t(locale, 'appName')}</span>
+        </div>
+        <button
+          type="button"
+          onClick={onToggleLocale}
+          className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-full border border-[var(--line)] bg-[var(--surface)] text-xs font-medium cursor-pointer"
+        >
+          <Globe className="w-3.5 h-3.5 text-[var(--primary)]" />
+          <span>{locale === 'ar' ? 'EN' : 'عربي'}</span>
+        </button>
+      </div>
+
+      <div className="flex-1 flex items-center justify-center">
+        <Card className="max-w-lg w-full space-y-5">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-[14px] bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center shrink-0">
+              <Smartphone className="w-5 h-5" strokeWidth={1.85} />
+            </div>
+            <div>
+              <h1 className="text-xl font-bold">
+                {locale === 'ar' ? 'تأكيد رقم الموبايل (OTP)' : 'Confirm Mobile Number (OTP)'}
+              </h1>
+              <p className="text-xs text-[var(--mute)] leading-relaxed">
+                {locale === 'ar'
+                  ? 'لإتمام تسجيلك الجديد بحساب Google، أدخل رقم موبايلك وأكده برمز التحقق.'
+                  : 'To complete your new Google sign-in, enter your mobile number and verify via OTP.'}
+              </p>
+            </div>
+          </div>
+
+          {user.email && (
+            <div className="text-xs bg-[var(--bg)] px-3.5 py-2.5 rounded-[12px] border border-[var(--line)] flex items-center justify-between gap-2">
+              <span className="text-[var(--mute)]">
+                {locale === 'ar' ? 'حساب Google:' : 'Google account:'}
+              </span>
+              <span className="font-code truncate" dir="ltr">
+                {user.email}
+              </span>
+            </div>
+          )}
+
+          {!confirmation ? (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <select
+                  value={dialCode}
+                  onChange={(e) => setDialCode(e.target.value)}
+                  aria-label={locale === 'ar' ? 'كود الدولة' : 'Country dial code'}
+                  className="sm:col-span-5 min-h-[48px] px-3 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] text-sm font-medium"
+                >
+                  {DIAL_PRESETS.map((p) => (
+                    <option key={p.code} value={p.code}>
+                      {locale === 'ar' ? p.labelAr : p.labelEn}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  dir="ltr"
+                  value={phoneInput}
+                  onChange={(e) => setPhoneInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !sendingOtp && !verifying) {
+                      handleRequestOtp();
+                    }
+                  }}
+                  placeholder={
+                    dialCode === '+20' ? '01012345678' : dialCode === '+' ? '201012345678' : '501234567'
+                  }
+                  className="sm:col-span-7 min-h-[48px] px-4 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] font-code text-base"
+                />
+              </div>
+
+              <p className="text-[11px] text-[var(--mute)] leading-relaxed">
+                {locale === 'ar'
+                  ? 'يتم التحقق قبل إرسال OTP من أن الرقم غير مسجل لحساب آخر في النظام.'
+                  : 'We verify your number is unique across all accounts before sending an OTP.'}
+              </p>
+
+              <Button
+                variant="primary"
+                className="w-full min-h-[50px]"
+                disabled={sendingOtp || verifying}
+                onClick={handleRequestOtp}
+              >
+                {sendingOtp
+                  ? t(locale, 'loading')
+                  : locale === 'ar'
+                  ? 'إرسال رمز التحقق (OTP)'
+                  : 'Send OTP Code'}
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 text-xs text-[var(--ink-2)] bg-[var(--bg)] px-3.5 py-2.5 rounded-[12px] border border-[var(--line)]">
+                <span>
+                  {locale === 'ar' ? 'تم إرسال الرمز إلى:' : 'Code sent to:'}{' '}
+                  <strong className="font-code" dir="ltr">
+                    {sentToPhone}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmation(null);
+                    setOtpCode('');
+                    setError('');
+                    clearRecaptcha();
+                  }}
+                  className="text-[var(--primary)] font-semibold cursor-pointer"
+                >
+                  {locale === 'ar' ? 'تغيير الرقم' : 'Change'}
+                </button>
+              </div>
+
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-[var(--mute)] absolute top-1/2 -translate-y-1/2 start-3.5" />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  dir="ltr"
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/[^\d]/g, '').slice(0, 6))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !verifying) {
+                      handleConfirmOtp();
+                    }
+                  }}
+                  placeholder="••••••"
+                  className="w-full min-h-[52px] ps-10 pe-4 rounded-[14px] border border-[var(--line)] bg-[var(--bg)] font-code text-xl tracking-[0.35em] text-center"
+                />
+              </div>
+
+              <Button
+                variant="primary"
+                className="w-full min-h-[50px]"
+                disabled={verifying || sendingOtp}
+                onClick={handleConfirmOtp}
+              >
+                {verifying
+                  ? t(locale, 'loading')
+                  : locale === 'ar'
+                  ? 'تأكيد الرمز والمتابعة'
+                  : 'Verify OTP & Continue'}
+              </Button>
+
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  disabled={resendSeconds > 0 || sendingOtp}
+                  onClick={handleRequestOtp}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--primary)] disabled:text-[var(--mute)] cursor-pointer disabled:cursor-default"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>
+                    {resendSeconds > 0
+                      ? locale === 'ar'
+                        ? `إعادة الإرسال بعد ${resendSeconds} ثانية`
+                        : `Resend code in ${resendSeconds}s`
+                      : locale === 'ar'
+                      ? 'إعادة إرسال الرمز'
+                      : 'Resend OTP code'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div ref={recaptchaHostRef} />
+
+          {error && (
+            <div className="flex items-start gap-2.5 p-3 rounded-[14px] bg-[var(--danger)]/10 border border-[var(--danger)]/35 text-xs text-[var(--danger)] leading-relaxed">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.85} />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="flex justify-end pt-2 border-t border-[var(--line)] text-xs">
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="text-[var(--mute)] hover:text-[var(--danger)] cursor-pointer"
+            >
+              {locale === 'ar' ? 'تسجيل الخروج لتغيير الحساب' : 'Sign out to use another account'}
+            </button>
+          </div>
+        </Card>
+      </div>
     </div>
   );
 }

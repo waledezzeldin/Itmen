@@ -1,34 +1,21 @@
-import { GoogleGenAI, Type, ThinkingLevel, type Schema } from '@google/genai';
-import type { AIEffort, AIJsonRequest, AIProvider, AIRequest, JsonSchema } from './types.ts';
-import { callWithRetry, safeParseJson } from './util.ts';
+import { GoogleGenAI } from '@google/genai';
+import {
+  LLM_TIMEOUT,
+  type AIEffort,
+  type AIJsonRequest,
+  type AIProvider,
+  type AIRequest,
+  type JsonSchema,
+} from './types.ts';
+import { safeParseJson } from './util.ts';
 
-const TYPE_MAP: Record<JsonSchema['type'], Type> = {
-  object: Type.OBJECT,
-  string: Type.STRING,
-  integer: Type.INTEGER,
-  number: Type.NUMBER,
-  boolean: Type.BOOLEAN,
-  array: Type.ARRAY,
-};
+const FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
-function toGeminiSchema(s: JsonSchema): Schema {
-  return {
-    type: TYPE_MAP[s.type],
-    ...(s.description ? { description: s.description } : {}),
-    ...(s.properties
-      ? {
-          properties: Object.fromEntries(
-            Object.entries(s.properties).map(([k, v]) => [k, toGeminiSchema(v)])
-          ),
-        }
-      : {}),
-    ...(s.items ? { items: toGeminiSchema(s.items) } : {}),
-    ...(s.required ? { required: s.required } : {}),
-  };
-}
-
-function thinkingLevel(effort: AIEffort): ThinkingLevel {
-  return effort === 'medium' ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
+function thinkingLevelFor(modelId: string, effort: AIEffort): 'minimal' | 'low' | 'medium' {
+  if (modelId === 'gemini-3.5-flash-lite') {
+    return effort === 'medium' ? 'low' : 'minimal';
+  }
+  return effort === 'medium' ? 'medium' : 'low';
 }
 
 function isFatal(msg: string): boolean {
@@ -36,7 +23,28 @@ function isFatal(msg: string): boolean {
     msg.includes('API_KEY_INVALID') ||
     msg.includes('PERMISSION_DENIED') ||
     msg.includes('NOT_FOUND') ||
+    msg.includes('INVALID_ARGUMENT') ||
     msg.includes('400')
+  );
+}
+
+function isFallbackWorthy(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const status = (err as { status?: number } | null)?.status;
+  return (
+    status === 429 ||
+    status === 503 ||
+    status === 504 ||
+    msg.includes(LLM_TIMEOUT) ||
+    msg.includes('DEADLINE_EXCEEDED') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('Rate limit') ||
+    msg.includes('RateLimit') ||
+    msg.includes('timed out') ||
+    msg.includes('Timeout') ||
+    msg.includes('429') ||
+    msg.includes('503') ||
+    msg.includes('504')
   );
 }
 
@@ -70,25 +78,100 @@ export function createGeminiProvider(opts: GeminiOptions): AIProvider {
       })
     : null;
 
+  async function callModel(
+    modelId: string,
+    req: AIRequest,
+    timeoutMs: number,
+    schema?: JsonSchema
+  ): Promise<string | undefined> {
+    if (!client || unavailableReason) throw new Error(unavailableReason ?? 'AI unavailable');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(LLM_TIMEOUT)), timeoutMs);
+    try {
+      const interaction = await client.interactions.create(
+        {
+          model: modelId,
+          input: req.prompt,
+          system_instruction: req.system,
+          generation_config: { thinking_level: thinkingLevelFor(modelId, req.effort) },
+          ...(schema
+            ? {
+                response_format: {
+                  type: 'text' as const,
+                  mime_type: 'application/json' as const,
+                  schema: schema as unknown as Record<string, unknown>,
+                },
+              }
+            : {}),
+          store: false,
+        },
+        { timeout: timeoutMs, maxRetries: 0, signal: controller.signal }
+      );
+      return interaction.output_text;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (controller.signal.aborted || msg.includes(LLM_TIMEOUT)) {
+        throw new Error(LLM_TIMEOUT);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  const PRIMARY_COOLDOWN_MS = 5 * 60 * 1000;
+  let primaryCooldownUntil = 0;
+
+  async function callFallbackWithRetry(
+    req: AIRequest,
+    startedAt: number,
+    schema?: JsonSchema
+  ): Promise<string | undefined> {
+    const elapsed = Date.now() - startedAt;
+    const remainingMs = Math.max(6000, req.timeoutMs - elapsed);
+    try {
+      return await callModel(FALLBACK_GEMINI_MODEL, req, remainingMs, schema);
+    } catch (fallbackErr) {
+      const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+      const fbStatus = (fallbackErr as { status?: number } | null)?.status;
+      const leftMs = req.timeoutMs - (Date.now() - startedAt);
+      if ((fbStatus === 503 || fbMsg.includes('503')) && leftMs >= 4500) {
+        await new Promise((r) => setTimeout(r, 500));
+        return await callModel(FALLBACK_GEMINI_MODEL, req, leftMs - 500, schema);
+      }
+      throw fallbackErr;
+    }
+  }
+
   async function generate(req: AIRequest, schema?: JsonSchema): Promise<string | undefined> {
     if (!client || unavailableReason) throw new Error(unavailableReason ?? 'AI unavailable');
-    const response = await callWithRetry(
-      () =>
-        client.models.generateContent({
-          model: opts.modelId,
-          contents: req.prompt,
-          config: {
-            systemInstruction: req.system,
-            thinkingConfig: { thinkingLevel: thinkingLevel(req.effort) },
-            ...(schema
-              ? { responseMimeType: 'application/json', responseSchema: toGeminiSchema(schema) }
-              : {}),
-          },
-        }),
-      req.timeoutMs,
-      isFatal
-    );
-    return response.text;
+
+    const hasFallback = opts.modelId !== FALLBACK_GEMINI_MODEL;
+    const startedAt = Date.now();
+
+    if (hasFallback && startedAt < primaryCooldownUntil) {
+      return await callFallbackWithRetry(req, startedAt, schema);
+    }
+
+    const primaryTimeoutMs = hasFallback
+      ? Math.min(Math.max(4000, Math.floor(req.timeoutMs * 0.45)), 8000)
+      : req.timeoutMs;
+
+    try {
+      const output = await callModel(opts.modelId, req, primaryTimeoutMs, schema);
+      primaryCooldownUntil = 0;
+      return output;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isFatal(msg) || !hasFallback || !isFallbackWorthy(err)) {
+        throw err;
+      }
+      primaryCooldownUntil = Date.now() + PRIMARY_COOLDOWN_MS;
+      console.log(
+        `[ai] ${opts.modelId} temporarily unavailable; routing requests to ${FALLBACK_GEMINI_MODEL} for 5m`
+      );
+      return await callFallbackWithRetry(req, startedAt, schema);
+    }
   }
 
   return {
