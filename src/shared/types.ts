@@ -77,6 +77,11 @@ export interface UserProfile {
   addressForm?: AddressForm;
   isDoctor: boolean;
   doctorStatus: 'none' | 'pending' | 'verified' | 'rejected';
+  /** Admin-controlled account state. Missing defaults to 'active'. */
+  accountStatus?: 'active' | 'suspended';
+  suspendedReason?: string;
+  suspendedAt?: string;
+  suspendedBy?: string;
   theme: 'light' | 'dark';
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -218,15 +223,31 @@ export interface DeterministicScores {
    * "daily indicators", NOT validated scale totals; thresholds are set by the clinical consultant.
    */
   indicators?: Record<string, number>;
-  /** Highest safety step answered "yes" today: 1 = passive wish, 2 = active thoughts. */
+  /** Highest safety step answered above zero today: 1 = passive wish, 2 = active thoughts. */
   safetyStep?: number;
+  /** Graded passive safety answer (0=none, 1=fleeting, 2=several times, 3=persistent). */
+  safetyPassiveLevel?: number;
+  /** Graded active safety answer (0=none, 1=mild/full control, 2=moderate/no plan, 3=strong/hard to control, 4=severe/cannot control/plan/intent). */
+  safetyActiveLevel?: number;
+  /**
+   * Unified safety severity tier:
+   * 0 = none, 1 = mild passive wish, 2 = moderate/persistent passive OR mild active in full control,
+   * 3 = moderate active (no plan) OR strong/hard to control, 4 = severe (cannot control / plan / intent).
+   */
+  safetySeverity?: 0 | 1 | 2 | 3 | 4;
+  /** Client stability index (0–100, higher = more stable). Calculated deterministically. */
+  stabilityScore?: number;
+  /** Human-readable stability band derived from stabilityScore and acute risk signals. */
+  stabilityBand?: 'stable' | 'watch' | 'elevated' | 'critical';
+  /** Cumulative risk burden score (0–100, higher = greater risk). */
+  riskScore?: number;
   /** @deprecated legacy scaled single items (interest x2). Read only, for old check-ins. */
   phq2?: number;
   /** @deprecated legacy scaled single item (nervous x2). */
   gad2?: number;
   /** @deprecated legacy scaled single item (elevated x3). */
   asrm?: number;
-  /** True when active suicidal thoughts were reported (safety step 2, or legacy C-SSRS yes). */
+  /** True when active suicidal thoughts were reported (safety step 2 level >= 2, or legacy C-SSRS yes). */
   cssrsFlag?: boolean;
 }
 

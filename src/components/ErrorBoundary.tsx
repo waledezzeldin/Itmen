@@ -17,7 +17,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   }
 
   componentDidCatch(error: Error) {
-    console.error('Itmen UI boundary caught error:', error);
+    console.error('Etamman UI boundary caught error:', error);
   }
 
   render() {

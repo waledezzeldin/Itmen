@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  assessRelativeReportRisk,
   assessRiskRules,
   combineRisk,
   deidentifyText,
@@ -46,23 +47,72 @@ describe('riskEngine.scoreAssessment', () => {
     // Legacy single C-SSRS item still maps to the red flag.
     assert.equal(scores.cssrsFlag, true);
     assert.equal(scores.safetyStep, 2);
+    assert.equal(scores.safetySeverity, 4);
   });
 
-  it('scores the two-step safety screen: passive → amber, active → red', () => {
-    const passive = scoreAssessment([{ questionId: 'safety_passive', module: 'risk', value: 1 }]);
-    assert.equal(passive.safetyStep, 1);
-    assert.equal(passive.cssrsFlag, undefined);
-    assert.equal(assessRiskRules({ scores: passive }).level, 2);
+  it('scores the graded 4-level safety screen accurately across passive and active levels', () => {
+    const none = scoreAssessment([{ questionId: 'safety_passive', module: 'risk', value: 0 }]);
+    assert.equal(none.safetySeverity, 0);
+    assert.equal(assessRiskRules({ scores: none }).level, 0);
+    assert.equal(assessRiskRules({ scores: none }).stabilityScore, 100);
 
-    const active = scoreAssessment([
+    const passiveMild = scoreAssessment([{ questionId: 'safety_passive', module: 'risk', value: 1 }]);
+    assert.equal(passiveMild.safetyStep, 1);
+    assert.equal(passiveMild.safetyPassiveLevel, 1);
+    assert.equal(passiveMild.safetySeverity, 1);
+    assert.equal(passiveMild.cssrsFlag, undefined);
+    const passiveMildEval = assessRiskRules({ scores: passiveMild });
+    assert.equal(passiveMildEval.level, 1);
+    assert.equal(passiveMildEval.stabilityBand, 'stable'); // 82/100 standalone
+
+    const passiveMod = scoreAssessment([{ questionId: 'safety_passive', module: 'risk', value: 2 }]);
+    assert.equal(passiveMod.safetySeverity, 2);
+    assert.equal(assessRiskRules({ scores: passiveMod }).level, 2);
+
+    const passivePersistent = scoreAssessment([{ questionId: 'safety_passive', module: 'risk', value: 3 }]);
+    assert.equal(passivePersistent.safetySeverity, 2);
+    const passivePersistentEval = assessRiskRules({ scores: passivePersistent });
+    assert.equal(passivePersistentEval.level, 2);
+    assert.ok(passivePersistentEval.stabilityScore < assessRiskRules({ scores: passiveMod }).stabilityScore);
+
+    const activeMild = scoreAssessment([
       { questionId: 'safety_passive', module: 'risk', value: 1 },
       { questionId: 'safety_active', module: 'risk', value: 1 },
     ]);
-    assert.equal(active.cssrsFlag, true);
-    assert.equal(assessRiskRules({ scores: active }).level, 3);
+    assert.equal(activeMild.safetySeverity, 2);
+    assert.equal(activeMild.cssrsFlag, undefined);
+    const activeMildEval = assessRiskRules({ scores: activeMild });
+    assert.equal(activeMildEval.level, 1); // Quiet Yellow log, NO push/relative alarm
 
-    const no = scoreAssessment([{ questionId: 'safety_passive', module: 'risk', value: 0 }]);
-    assert.equal(assessRiskRules({ scores: no }).level, 0);
+    const activeModerate = scoreAssessment([
+      { questionId: 'safety_passive', module: 'risk', value: 2 },
+      { questionId: 'safety_active', module: 'risk', value: 2 },
+    ]);
+    assert.equal(activeModerate.safetySeverity, 3);
+    assert.equal(activeModerate.cssrsFlag, undefined);
+    const activeModerateEval = assessRiskRules({ scores: activeModerate });
+    assert.equal(activeModerateEval.level, 2); // Orange doctor notice, NO relative alert
+
+    const activeHardControl = scoreAssessment([
+      { questionId: 'safety_passive', module: 'risk', value: 3 },
+      { questionId: 'safety_active', module: 'risk', value: 3 },
+    ]);
+    assert.equal(activeHardControl.safetySeverity, 3);
+    assert.equal(activeHardControl.cssrsFlag, undefined);
+    const activeHardControlEval = assessRiskRules({ scores: activeHardControl });
+    assert.equal(activeHardControlEval.level, 2); // Urgent Orange doctor notice, NO automatic relative panic
+    assert.ok(activeHardControlEval.stabilityScore < activeModerateEval.stabilityScore);
+
+    const activeSevere = scoreAssessment([
+      { questionId: 'safety_passive', module: 'risk', value: 3 },
+      { questionId: 'safety_active', module: 'risk', value: 4 },
+    ]);
+    assert.equal(activeSevere.cssrsFlag, true);
+    assert.equal(activeSevere.safetySeverity, 4);
+    const activeSevereEval = assessRiskRules({ scores: activeSevere });
+    assert.equal(activeSevereEval.level, 3); // True imminent danger → Red + consented relatives
+    assert.equal(activeSevereEval.stabilityBand, 'critical');
+    assert.ok(activeSevereEval.stabilityScore < activeHardControlEval.stabilityScore);
   });
 
   it('applies per-item concern thresholds to raw indicators', () => {
@@ -77,7 +127,7 @@ describe('riskEngine.scoreAssessment', () => {
 });
 
 describe('riskEngine.assessRiskRules', () => {
-  it('returns Level 0 for calm check-in with good sleep and adherence', () => {
+  it('returns Level 0 and high stability for calm check-in with good sleep and adherence', () => {
     const res = assessRiskRules({
       scores: { mood: 8, sleepHours: 7, medicationTaken: true, phq2: 0, gad2: 0 },
       freeText: 'يوم هادي وكويس الحمد لله',
@@ -85,6 +135,23 @@ describe('riskEngine.assessRiskRules', () => {
     });
     assert.equal(res.level, 0);
     assert.equal(res.reasons.length, 0);
+    assert.equal(res.stabilityScore, 100);
+    assert.equal(res.stabilityBand, 'stable');
+  });
+
+  it('escalates risk cumulatively when multiple moderate signals lower stability below threshold', () => {
+    const res = assessRiskRules({
+      scores: {
+        mood: 2, // -20
+        sleepHours: 4, // -12
+        medicationTaken: false, // -10
+        indicators: { phq_interest: 1, gad_nervous: 1 }, // -6 sub-threshold
+      },
+    });
+    assert.equal(res.stabilityScore, 52);
+    assert.equal(res.stabilityBand, 'elevated');
+    assert.equal(res.level, 2);
+    assert.ok(res.reasons.some((r) => r.includes('Cumulative stability drop')));
   });
 
   it('returns Level 1 with exact missed medication names', () => {
@@ -131,6 +198,23 @@ describe('riskEngine.assessRiskRules', () => {
     assert.equal(assessRiskRules({ scores: { cssrsFlag: true } }).level, 3);
     assert.equal(assessRiskRules({ scores: {}, freeText: 'عايز اموت' }).level, 3);
     assert.equal(assessRiskRules({ scores: {}, freeText: 'I want to die' }).level, 3);
+  });
+});
+
+describe('riskEngine.assessRelativeReportRisk', () => {
+  it('weights concern chips and detects self-harm phrases in relative notes', () => {
+    const combined = assessRelativeReportRisk({ concernChips: ['no_sleep', 'overspending'] });
+    assert.equal(combined.totalWeight, 4);
+    assert.equal(combined.level, 2);
+
+    const talkDeath = assessRelativeReportRisk({ concernChips: ['talk_death'] });
+    assert.equal(talkDeath.level, 3);
+
+    const textRed = assessRelativeReportRisk({ concernChips: ['isolated'], freeText: 'He said I want to die' });
+    assert.equal(textRed.level, 3);
+
+    const mild = assessRelativeReportRisk({ concernChips: ['isolated'] });
+    assert.equal(mild.level, 1);
   });
 });
 

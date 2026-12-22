@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
+  CheckCheck,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -40,19 +41,23 @@ export function PatientMedicationsCard({
   medications,
   medicationLogs,
   onSaveEntry,
+  onSaveEntries,
 }: {
   locale: Locale;
   medications: Medication[];
   medicationLogs: DailyMedicationLog[];
   onSaveEntry: (entry: ReturnType<typeof buildLogEntry>) => Promise<void>;
+  onSaveEntries?: (entries: ReturnType<typeof buildLogEntry>[]) => Promise<void>;
 }) {
   const todayId = localDateId();
   const [missedPickerMedId, setMissedPickerMedId] = useState<string | null>(null);
   const [selectedReason, setSelectedReason] = useState<MedicationMissedReason>('forgot');
   const [noteDraft, setNoteDraft] = useState('');
   const [savingMedId, setSavingMedId] = useState<string | null>(null);
+  const [savingAll, setSavingAll] = useState(false);
   const [expandedTimelineId, setExpandedTimelineId] = useState<string | null>(null);
   const [showStopped, setShowStopped] = useState(false);
+  const [editingToday, setEditingToday] = useState(false);
 
   const todayLog = useMemo(
     () => medicationLogs.find((l) => l.date === todayId),
@@ -78,13 +83,45 @@ export function PatientMedicationsCard({
     return null;
   }
 
+  const loggedEntriesByMed = new Map(
+    (todayLog?.entries ?? []).map((e) => [e.medId, e])
+  );
+  const takenDue = dueToday.filter(({ med }) => loggedEntriesByMed.get(med.id)?.status === 'taken');
+  const unloggedDue = dueToday.filter(({ med }) => !loggedEntriesByMed.has(med.id));
+  const missedDue = dueToday.filter(({ med }) => loggedEntriesByMed.get(med.id)?.status === 'missed');
+  const allDueTaken = dueToday.length > 0 && takenDue.length === dueToday.length;
+  const loggedCount = takenDue.length + missedDue.length;
+  const allDueLogged = dueToday.length > 0 && loggedCount === dueToday.length;
+
   const handleMarkTaken = async (med: Medication) => {
     setSavingMedId(med.id);
     try {
       await onSaveEntry(buildLogEntry({ med, dateId: todayId, status: 'taken' }));
       setMissedPickerMedId(null);
+      setEditingToday(false);
     } finally {
       setSavingMedId(null);
+    }
+  };
+
+  const handleMarkAllTaken = async () => {
+    if (dueToday.length === 0) return;
+    setSavingAll(true);
+    try {
+      const entries = dueToday.map(({ med }) =>
+        buildLogEntry({ med, dateId: todayId, status: 'taken' })
+      );
+      if (onSaveEntries) {
+        await onSaveEntries(entries);
+      } else {
+        for (const entry of entries) {
+          await onSaveEntry(entry);
+        }
+      }
+      setMissedPickerMedId(null);
+      setEditingToday(false);
+    } finally {
+      setSavingAll(false);
     }
   };
 
@@ -108,9 +145,75 @@ export function PatientMedicationsCard({
     }
   };
 
+  // All due medications logged (taken and/or missed with reasons) → hide individual cards and show a calm dimmed card until tomorrow.
+  if (allDueLogged && !editingToday) {
+    return (
+      <Card
+        className={`opacity-70 space-y-2 transition-opacity ${
+          allDueTaken
+            ? 'bg-[var(--sage-soft)]/35 border-[var(--sage)]/25'
+            : 'bg-[var(--surface)]/75 border-[var(--line)]'
+        }`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div
+              className={`w-9 h-9 rounded-[12px] flex items-center justify-center shrink-0 ${
+                allDueTaken
+                  ? 'bg-[var(--sage-soft)] text-[var(--sage)]'
+                  : 'bg-[var(--warm-soft)] text-[var(--warm)]'
+              }`}
+            >
+              <CheckCheck className="w-4.5 h-4.5" strokeWidth={2} />
+            </div>
+            <div className="min-w-0 space-y-0.5">
+              <h3 className="font-semibold text-sm text-[var(--ink)]">
+                {allDueTaken
+                  ? locale === 'ar'
+                    ? `تم تسجيل جميع أدوية اليوم (${dueToday.length}/${dueToday.length})`
+                    : `All medications logged for today (${dueToday.length}/${dueToday.length})`
+                  : locale === 'ar'
+                  ? `تم تسجيل أدوية اليوم (${takenDue.length} مأخوذ · ${missedDue.length} فائت)`
+                  : `Today’s medications logged (${takenDue.length} taken · ${missedDue.length} missed)`}
+              </h3>
+              {missedDue.length > 0 && (
+                <p className="text-[11px] text-[var(--ink-2)]">
+                  {missedDue
+                    .map(({ med }) => {
+                      const e = loggedEntriesByMed.get(med.id);
+                      const reason = e?.missedReason ? MISSED_REASON_LABELS[e.missedReason][locale] : '';
+                      return reason ? `${med.name} (${reason})` : med.name;
+                    })
+                    .join(' · ')}
+                </p>
+              )}
+              <p className="text-[11px] text-[var(--mute)]">
+                {locale === 'ar'
+                  ? 'مؤرشف حتى الغد — ستعود القائمة تلقائيًا غدًا.'
+                  : 'Paused until tomorrow — your checklist resets automatically on the next day.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setEditingToday(true)}
+            className="text-[11px] font-medium text-[var(--primary)] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {locale === 'ar' ? 'تعديل' : 'Edit'}
+          </button>
+        </div>
+      </Card>
+    );
+  }
+
+  // When not explicitly editing, hide individual cards that were already logged (taken or missed) today.
+  const visibleDue = editingToday
+    ? dueToday
+    : dueToday.filter(({ med }) => !loggedEntriesByMed.has(med.id));
+
   return (
     <Card className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <div className="w-9 h-9 rounded-[12px] bg-[var(--primary-soft)] text-[var(--primary)] flex items-center justify-center">
             <Pill className="w-4.5 h-4.5" strokeWidth={1.9} />
@@ -122,19 +225,61 @@ export function PatientMedicationsCard({
             <p className="text-[11px] text-[var(--mute)] font-code">{todayId}</p>
           </div>
         </div>
-        {dueToday.length > 0 && (
-          <span className="text-xs font-medium text-[var(--mute)] tabular-nums">
-            {dueToday.filter(({ med }) => todayLog?.entries.some((e) => e.medId === med.id)).length} /{' '}
-            {dueToday.length}
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {dueToday.length > 0 && (
+            <span className="text-xs font-medium text-[var(--mute)] tabular-nums">
+              {loggedCount} / {dueToday.length}
+            </span>
+          )}
+          {unloggedDue.length >= 2 && (
+            <button
+              type="button"
+              disabled={savingAll}
+              onClick={handleMarkAllTaken}
+              className="min-h-[34px] px-3 rounded-[10px] border border-[var(--safe)]/40 bg-[var(--safe)]/10 text-[var(--safe)] hover:bg-[var(--safe)] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <CheckCheck className="w-3.5 h-3.5" />
+              <span>{locale === 'ar' ? 'أخذت الكل اليوم' : 'Took all today'}</span>
+            </button>
+          )}
+          {allDueLogged && editingToday && (
+            <button
+              type="button"
+              onClick={() => setEditingToday(false)}
+              className="text-xs font-medium text-[var(--primary)] hover:underline cursor-pointer"
+            >
+              {locale === 'ar' ? 'تم' : 'Done'}
+            </button>
+          )}
+        </div>
       </div>
 
+      {/* Subtle summary strip for doses already logged while others remain */}
+      {!editingToday && loggedCount > 0 && (
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[12px] bg-[var(--sage-soft)]/35 border border-[var(--sage)]/20 text-xs text-[var(--ink-2)]">
+          <span className="inline-flex items-center gap-1.5">
+            <Check className="w-3.5 h-3.5 text-[var(--sage)]" />
+            <span>
+              {locale === 'ar'
+                ? `تم تسجيل ${loggedCount} ${loggedCount === 1 ? 'دواء' : 'أدوية'} اليوم`
+                : `${loggedCount} ${loggedCount === 1 ? 'medication' : 'medications'} logged today`}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setEditingToday(true)}
+            className="text-[11px] font-medium text-[var(--primary)] hover:underline cursor-pointer"
+          >
+            {locale === 'ar' ? 'عرض الكل' : 'Show all'}
+          </button>
+        </div>
+      )}
+
       <div className="space-y-3">
-        {dueToday.map(({ med, eff }) => {
-          const entry = todayLog?.entries.find((e) => e.medId === med.id);
+        {visibleDue.map(({ med, eff }) => {
+          const entry = loggedEntriesByMed.get(med.id);
           const isTapering = eff.state === 'tapering';
-          const isSaving = savingMedId === med.id;
+          const isSaving = savingMedId === med.id || savingAll;
           const pickerOpen = missedPickerMedId === med.id;
           const timelineOpen = expandedTimelineId === med.id;
 

@@ -22,8 +22,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Itmen — اطمّن Care Circle',
-          short_name: 'Itmen',
+          name: 'Etamman — اطمّن',
+          short_name: 'Etamman',
           description:
             'Bilingual Arabic/English AI care-circle platform connecting patients, trusted relatives, clinicians, and operations for safe daily follow-up between visits.',
           theme_color: '#1B7A7E',

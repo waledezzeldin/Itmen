@@ -32,15 +32,35 @@ export function Button({
 }
 
 // C03 HelpButton
-export function HelpButton({ locale, onClick }: { locale: Locale; onClick: () => void }) {
+export function HelpButton({
+  locale,
+  onClick,
+  compactMobile = false,
+}: {
+  locale: Locale;
+  onClick: () => void;
+  compactMobile?: boolean;
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[44px] rounded-full bg-[var(--warm-soft)] border border-[var(--warm)]/30 text-[var(--ink)] text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer hover:border-[var(--warm)]/60 active:scale-[0.98] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-[var(--primary)]"
+      aria-label={t(locale, 'needHelp')}
+      className={`inline-flex items-center justify-center rounded-full bg-[var(--warm-soft)] border border-[var(--warm)]/30 text-[var(--ink)] font-medium whitespace-nowrap shrink-0 cursor-pointer hover:border-[var(--warm)]/60 active:scale-[0.98] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-[var(--primary)] ${
+        compactMobile
+          ? 'gap-1.5 px-2.5 sm:px-3.5 min-h-[36px] sm:min-h-[40px] text-xs sm:text-sm'
+          : 'gap-2 px-3.5 py-2 min-h-[44px] text-sm'
+      }`}
     >
       <LifeBuoy className="w-4 h-4 text-[var(--warm)] shrink-0" strokeWidth={2} />
-      <span>{t(locale, 'needHelp')}</span>
+      {compactMobile ? (
+        <>
+          <span className="sm:hidden">{locale === 'ar' ? 'مساعدة' : 'Help'}</span>
+          <span className="hidden sm:inline">{t(locale, 'needHelp')}</span>
+        </>
+      ) : (
+        <span>{t(locale, 'needHelp')}</span>
+      )}
     </button>
   );
 }
@@ -453,6 +473,49 @@ export function RiskBadge({ level, locale }: { level: RiskLevel; locale: Locale 
   );
 }
 
+// StabilityBadge (Strictly for Doctor & Admin views — deterministic 0–100 stability score)
+export function StabilityBadge({
+  score,
+  band,
+  locale,
+}: {
+  score: number;
+  band: 'stable' | 'watch' | 'elevated' | 'critical';
+  locale: Locale;
+}) {
+  const styles: Record<typeof band, { labelAr: string; labelEn: string; cls: string }> = {
+    stable: {
+      labelAr: 'استقرار',
+      labelEn: 'Stability',
+      cls: 'bg-[var(--sage-soft)] border-[var(--sage)]/30 text-[var(--sage)]',
+    },
+    watch: {
+      labelAr: 'متابعة',
+      labelEn: 'Stability',
+      cls: 'bg-[var(--risk-yellow)]/10 border-[var(--risk-yellow)]/30 text-[var(--risk-yellow)]',
+    },
+    elevated: {
+      labelAr: 'تذبذب',
+      labelEn: 'Stability',
+      cls: 'bg-[var(--risk-orange)]/10 border-[var(--risk-orange)]/30 text-[var(--risk-orange)]',
+    },
+    critical: {
+      labelAr: 'حرج',
+      labelEn: 'Stability',
+      cls: 'bg-[var(--danger)]/10 border-[var(--danger)]/30 text-[var(--danger)]',
+    },
+  };
+  const cfg = styles[band];
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold tabular-nums whitespace-nowrap ${cfg.cls}`}
+    >
+      <span>{locale === 'ar' ? cfg.labelAr : cfg.labelEn}</span>
+      <span>{Math.round(score)}/100</span>
+    </span>
+  );
+}
+
 export function BackIcon({ locale }: { locale: Locale }) {
   return locale === 'ar' ? (
     <ChevronRight className="w-5 h-5" strokeWidth={1.75} />
@@ -460,3 +523,85 @@ export function BackIcon({ locale }: { locale: Locale }) {
     <ChevronLeft className="w-5 h-5" strokeWidth={1.75} />
   );
 }
+
+export interface BottomShortcutNavItem {
+  id: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  active: boolean;
+  onClick: () => void;
+  activeColor?: string;
+  activeSoft?: string;
+  badgeCount?: number;
+  badgeDot?: boolean;
+}
+
+// Shared fixed bottom shortcut bar (matches Client C02 BottomNav styling)
+export function BottomShortcutNav({
+  items,
+  ariaLabel,
+}: {
+  items: BottomShortcutNavItem[];
+  ariaLabel: string;
+}) {
+  const gridColsClass =
+    items.length === 3
+      ? 'grid-cols-3'
+      : items.length === 5
+        ? 'grid-cols-5'
+        : 'grid-cols-4';
+
+  return (
+    <nav
+      className="fixed bottom-0 inset-x-0 z-30 pb-safe bg-[var(--surface)]/92 backdrop-blur-md border-t border-[var(--line)]"
+      aria-label={ariaLabel}
+    >
+      <div className={`max-w-2xl mx-auto grid ${gridColsClass} h-16`}>
+        {items.map((item) => {
+          const Icon = item.icon;
+          const activeColor = item.activeColor ?? 'var(--primary)';
+          const activeSoft = item.activeSoft ?? 'var(--primary-soft)';
+          const count = item.badgeCount ?? 0;
+
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={item.onClick}
+              aria-current={item.active ? 'page' : undefined}
+              style={item.active ? { color: activeColor } : undefined}
+              className={`relative flex flex-col items-center justify-center gap-0.5 min-w-0 px-1 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--primary)] ${
+                item.active ? 'font-semibold' : 'text-[var(--mute)] hover:text-[var(--ink)]'
+              }`}
+            >
+              <span
+                className="relative inline-flex items-center justify-center px-3 sm:px-3.5 py-1 rounded-full transition-colors"
+                style={item.active ? { backgroundColor: activeSoft } : undefined}
+              >
+                <Icon className="w-5 h-5" strokeWidth={item.active ? 2.2 : 1.75} />
+                {count > 0 && (
+                  <span
+                    className="absolute -top-0.5 end-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--danger)] text-white text-[10px] font-bold leading-4 text-center tabular-nums"
+                    aria-hidden="true"
+                  >
+                    {count > 9 ? '9+' : count}
+                  </span>
+                )}
+                {count <= 0 && item.badgeDot && (
+                  <span
+                    className="absolute top-0.5 end-1.5 w-2 h-2 rounded-full bg-[var(--warm)]"
+                    aria-hidden="true"
+                  />
+                )}
+              </span>
+              <span className="text-[11px] leading-tight truncate max-w-full">
+                {item.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
+  );
+}
+

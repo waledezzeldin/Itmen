@@ -49,6 +49,50 @@ export const YES_NO_OPTIONS: ScaleOption[] = [
   { value: 1, labelAr: 'أيوه', labelEn: 'Yes' },
 ];
 
+export const SAFETY_PASSIVE_OPTIONS: ScaleOption[] = [
+  { value: 0, labelAr: 'لأ، خالص', labelEn: 'Not at all' },
+  { value: 1, labelAr: 'فكرة عابرة ومشيت بسرعة', labelEn: 'Brief, passing wish' },
+  { value: 2, labelAr: 'جتلي كذا مرة الأيام دي', labelEn: 'A few times over the past few days' },
+  { value: 3, labelAr: 'بتجيلي تقريبًا كل يوم أو مستمرة', labelEn: 'Frequently / most days (persistent)' },
+];
+
+/**
+ * 5-level C-SSRS + Self-Control psychiatric scale (0..4):
+ * - 0: No active thoughts → Safe
+ * - 1: Mild / few brief thoughts, no action, full control → Quiet Yellow log (no relative alert)
+ * - 2: Moderate thoughts, no plan or action, can stay safe → Calm Orange doctor notice (no relative alert)
+ * - 3: Strong / frequent thoughts, hard to control or thinking of how → Urgent Orange doctor notice + hotline (no automatic relative panic)
+ * - 4: Severe — cannot control it, intent, plan, or imminent action → Red Safety Screen + urgent doctor + consented relative alert
+ */
+export const SAFETY_ACTIVE_OPTIONS: ScaleOption[] = [
+  { value: 0, labelAr: 'لأ، مفيش أفكار إني أأذي نفسي', labelEn: 'No active thoughts of hurting myself' },
+  { value: 1, labelAr: 'أفكار بسيطة/عابرة، بدون فعل ومسيطر عليها تمامًا', labelEn: 'Mild or brief thoughts — no urge or action, in full control' },
+  { value: 2, labelAr: 'أفكار متوسطة أحيانًا، بدون خطة أو فعل وقادر أحمي نفسي', labelEn: 'Moderate thoughts at times — no plan or action, able to stay safe' },
+  { value: 3, labelAr: 'أفكار قوية وصعب أسيطر عليها / بفكر في طريقة', labelEn: 'Strong thoughts — hard to control, or thinking about how' },
+  { value: 4, labelAr: 'شديدة ومش قادر أسيطر عليها / في نية أو خطة دلوقتي', labelEn: 'Severe — cannot control it, with intent, plan, or risk of acting now' },
+];
+
+const AVOIDANCE_LEVEL_OPTIONS: ScaleOption[] = [
+  { value: 0, labelAr: 'لأ، متجنبتش حاجة', labelEn: 'Not at all' },
+  { value: 1, labelAr: 'حاجة بسيطة مرة واحدة', labelEn: 'Mild — avoided something small' },
+  { value: 2, labelAr: 'أكتر من مرة وضيقت يومي', labelEn: 'Moderate — affected parts of my day' },
+  { value: 3, labelAr: 'منعتني أطلع أو أعمل حاجات أساسية', labelEn: 'Severe — stopped me from daily routines' },
+];
+
+const PERCEPTION_LEVEL_OPTIONS: ScaleOption[] = [
+  { value: 0, labelAr: 'لأ، خالص', labelEn: 'Not at all' },
+  { value: 1, labelAr: 'لحظة عابرة ومكنتش واضحة', labelEn: 'Brief or unclear moment' },
+  { value: 2, labelAr: 'كذا مرة النهارده وواضحة', labelEn: 'Clear and happened more than once' },
+  { value: 3, labelAr: 'مستمرة ومقلقاني جدًا', labelEn: 'Frequent or strongly distressing' },
+];
+
+const SUBSTANCE_LEVEL_OPTIONS: ScaleOption[] = [
+  { value: 0, labelAr: 'لأ، مستخدمتش', labelEn: 'None today' },
+  { value: 1, labelAr: 'كمية بسيطة / أقل من العادي', labelEn: 'Small / limited amount' },
+  { value: 2, labelAr: 'كمية متوسطة أو أكتر من المخطط', labelEn: 'Moderate / more than planned' },
+  { value: 3, labelAr: 'كمية كبيرة أو بدون تحكم', labelEn: 'Heavy / felt out of control' },
+];
+
 const SAME_LESS_MORE = (
   less: [string, string],
   more: [string, string]
@@ -277,7 +321,8 @@ export const QUESTION_BANK: Record<string, QuestionDef> = {
     promptAr: 'بعدت عن حاجة أو مكان النهارده عشان القلق؟',
     promptArF: 'بعدتي عن حاجة أو مكان النهارده عشان القلق؟',
     promptEn: 'Did you avoid something or somewhere today because of anxiety?',
-    options: YES_NO_OPTIONS,
+    options: AVOIDANCE_LEVEL_OPTIONS,
+    concern: { at: 3, level: 1, reason: 'Daily indicator: severe anxiety avoidance' },
   },
 
   // ─── Panic — DRAFT ──────────────────────────────────────────────────────
@@ -306,7 +351,8 @@ export const QUESTION_BANK: Record<string, QuestionDef> = {
     promptAr: 'بعدت عن أماكن النهارده خوفًا من النوبة؟',
     promptArF: 'بعدتي عن أماكن النهارده خوفًا من النوبة؟',
     promptEn: 'Did you avoid places today for fear of an attack?',
-    options: YES_NO_OPTIONS,
+    options: AVOIDANCE_LEVEL_OPTIONS,
+    concern: { at: 3, level: 1, reason: 'Daily indicator: severe panic avoidance' },
   },
 
   // ─── Bipolar ────────────────────────────────────────────────────────────
@@ -380,7 +426,7 @@ export const QUESTION_BANK: Record<string, QuestionDef> = {
     promptAr: 'سمعت أو شفت النهارده حاجات غيرك مش بيسمعها أو يشوفها؟',
     promptArF: 'سمعتي أو شفتي النهارده حاجات غيرك مش بيسمعها أو يشوفها؟',
     promptEn: 'Today, did you hear or see things others did not?',
-    options: YES_NO_OPTIONS,
+    options: PERCEPTION_LEVEL_OPTIONS,
     concern: { at: 1, level: 2, reason: 'Daily indicator: unusual perceptions reported' },
   },
   psy_suspicion: {
@@ -462,7 +508,8 @@ export const QUESTION_BANK: Record<string, QuestionDef> = {
     promptAr: 'بعدت عن حاجات بتفكرك باللي حصل النهارده؟',
     promptArF: 'بعدتي عن حاجات بتفكرك باللي حصل النهارده؟',
     promptEn: 'Did you avoid reminders of what happened today?',
-    options: YES_NO_OPTIONS,
+    options: AVOIDANCE_LEVEL_OPTIONS,
+    concern: { at: 3, level: 1, reason: 'Daily indicator: severe trauma avoidance' },
   },
 
   // ─── Substance use — DRAFT, specialist + consent required ───────────────
@@ -473,7 +520,8 @@ export const QUESTION_BANK: Record<string, QuestionDef> = {
     promptAr: 'استخدمت أي مادة (كحول أو مخدرات) النهارده؟',
     promptArF: 'استخدمتي أي مادة (كحول أو مخدرات) النهارده؟',
     promptEn: 'Did you use any substance (alcohol or drugs) today?',
-    options: YES_NO_OPTIONS,
+    options: SUBSTANCE_LEVEL_OPTIONS,
+    concern: { at: 2, level: 1, reason: 'Daily indicator: elevated substance use reported' },
   },
   sub_craving: {
     id: 'sub_craving',
@@ -497,24 +545,24 @@ export const QUESTION_BANK: Record<string, QuestionDef> = {
     concern: { at: 3, level: 2, reason: 'Patient-reported severe medication side effects' },
   },
 
-  // ─── Safety steps (asked when triggered) — DRAFT, based on the C-SSRS screener ─
+  // ─── Safety steps (asked when triggered) — graded 4-level C-SSRS-inspired screener ─
   safety_passive: {
     id: 'safety_passive',
     module: 'risk',
     kind: 'choice_list',
-    promptAr: 'الأيام اللي فاتت، حصل إنك تمنيت تكون مش موجود أو تنام وما تصحاش؟',
-    promptArF: 'الأيام اللي فاتت، حصل إنك تمنيتي تكوني مش موجودة أو تنامي وما تصحيش؟',
-    promptEn: 'In the past few days, have you wished you weren’t alive, or could go to sleep and not wake up?',
-    options: YES_NO_OPTIONS,
+    promptAr: 'الأيام اللي فاتت، قد إيه حصل إنك تمنيت تكون مش موجود أو تنام وما تصحاش؟',
+    promptArF: 'الأيام اللي فاتت، قد إيه حصل إنك تمنيتي تكوني مش موجودة أو تنامي وما تصحيش؟',
+    promptEn: 'In the past few days, how often have you wished you weren’t alive, or could go to sleep and not wake up?',
+    options: SAFETY_PASSIVE_OPTIONS,
   },
   safety_active: {
     id: 'safety_active',
     module: 'risk',
     kind: 'choice_list',
-    promptAr: 'حصل إنك فكرت فعلًا إنك تنهي حياتك؟',
-    promptArF: 'حصل إنك فكرتي فعلًا إنك تنهي حياتك؟',
-    promptEn: 'Have you actually had thoughts of ending your life?',
-    options: YES_NO_OPTIONS,
+    promptAr: 'لما بتفكر في إنك تنهي حياتك، إيه أكتر وصف قريب للي حاسس بيه دلوقتي؟',
+    promptArF: 'لما بتفكري في إنك تنهي حياتك، إيه أكتر وصف قريب للي حاسة بيه دلوقتي؟',
+    promptEn: 'Which best describes any thoughts you have had about ending your life?',
+    options: SAFETY_ACTIVE_OPTIONS,
   },
   /** @deprecated legacy single-question screener; kept so old answers still render. */
   cssrs_intent: {
@@ -523,7 +571,7 @@ export const QUESTION_BANK: Record<string, QuestionDef> = {
     kind: 'choice_list',
     promptAr: 'هل عندك أي أفكار إنك تأذي نفسك أو تنهي حياتك؟',
     promptEn: 'Have you had any thoughts of hurting yourself or ending your life?',
-    options: YES_NO_OPTIONS,
+    options: SAFETY_ACTIVE_OPTIONS,
   },
 };
 
@@ -676,13 +724,9 @@ export function selectQuestions(
     used.add(moduleItem);
   }
 
-  // Tap 4: safety step when triggered, otherwise rotating lifestyle.
-  if (safetyTrigger(protocolIds, recentCheckins, opts)) {
-    chosen.push('safety_passive');
-  } else {
-    const life = leastRecent(LIFESTYLE_ITEMS, recent, used);
-    if (life) chosen.push(life);
-  }
+  // Tap 4: Always include the gentle graded safety screening question so it is never hidden.
+  // Tapping 0 takes 1 second and causes zero alert fatigue; tapping 1..3 smoothly opens the 5-level control/intent check.
+  chosen.push('safety_passive');
   chosen.forEach((id) => used.add(id));
 
   // Tap 5: medication adherence is never pushed out when there is a plan.
@@ -690,8 +734,9 @@ export function selectQuestions(
   if (opts.hasMedicationPlan || !saidNoMeds) {
     chosen.push('med_adherence');
   } else {
+    const life = leastRecent(LIFESTYLE_ITEMS, recent, used);
     const nextPool = (order[1] ?? order[0]).p;
-    const extra = leastRecent(nextPool, recent, used) ?? leastRecent(LIFESTYLE_ITEMS, recent, used);
+    const extra = life ?? leastRecent(nextPool, recent, used);
     if (extra) chosen.push(extra);
   }
 
@@ -699,9 +744,11 @@ export function selectQuestions(
   return chosen.map((id) => QUESTION_BANK[id]);
 }
 
-/** Next safety step to insert after a "yes", or null. */
+/** Next safety step to insert after any non-zero passive wish level (>= 1), or null. */
 export function nextSafetyStep(questionId: string, value: unknown): QuestionDef | null {
-  if (questionId === 'safety_passive' && value === 1) return QUESTION_BANK.safety_active;
+  if (questionId === 'safety_passive' && typeof value === 'number' && value >= 1) {
+    return QUESTION_BANK.safety_active;
+  }
   return null;
 }
 

@@ -154,6 +154,23 @@ export async function getUserProfile(uid: string): Promise<UserProfile | null> {
   }
 }
 
+export async function getUserPrivateInfo(
+  uid: string
+): Promise<{ email?: string; phone?: string } | null> {
+  const path = `users/${uid}/private/info`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'private', 'info'));
+    if (!snap.exists()) return null;
+    const d = snap.data() as { email?: string; phone?: string };
+    return {
+      ...(typeof d.email === 'string' && d.email ? { email: d.email } : {}),
+      ...(typeof d.phone === 'string' && d.phone ? { phone: d.phone } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function createOrUpdateUserProfile(
   uid: string,
   payload: Omit<UserProfile, 'uid' | 'createdAt' | 'updatedAt'>,
@@ -1146,6 +1163,98 @@ export async function verifyOrRejectDoctor(
       action: 'doctor_verified',
       subjectUid: doctorUid,
       reason: approved ? 'Approved' : reason || 'Rejected',
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function listAllUsersForAdmin(maxCount = 150): Promise<UserProfile[]> {
+  const path = 'users';
+  try {
+    const q = query(collection(db, 'users'), limit(maxCount));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as UserProfile)
+      .sort((a, b) => sortTimestampMillis(b.updatedAt || b.createdAt) - sortTimestampMillis(a.updatedAt || a.createdAt));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function setUserAccountStatusByAdmin(params: {
+  targetUid: string;
+  adminUid: string;
+  status: 'active' | 'suspended';
+  reason?: string;
+}): Promise<void> {
+  if (params.targetUid === params.adminUid) {
+    throw new Error('SELF_SUSPEND_FORBIDDEN');
+  }
+  const path = `users/${params.targetUid}`;
+  try {
+    const cleanReason = params.reason?.trim().slice(0, 300) || '';
+    if (params.status === 'suspended') {
+      await updateDoc(doc(db, 'users', params.targetUid), {
+        accountStatus: 'suspended',
+        suspendedAt: new Date().toISOString(),
+        suspendedBy: params.adminUid,
+        ...(cleanReason ? { suspendedReason: cleanReason } : { suspendedReason: deleteField() }),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(doc(db, 'users', params.targetUid), {
+        accountStatus: 'active',
+        suspendedReason: deleteField(),
+        suspendedAt: deleteField(),
+        suspendedBy: deleteField(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await logAudit({
+      actorUid: params.adminUid,
+      action: params.status === 'suspended' ? 'account_suspended' : 'account_reactivated',
+      subjectUid: params.targetUid,
+      reason:
+        params.status === 'suspended'
+          ? cleanReason || 'Suspended by admin'
+          : 'Reactivated by admin',
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateUserAccountByAdmin(params: {
+  targetUid: string;
+  adminUid: string;
+  displayName: string;
+  country: CountryCode;
+  syncDoctorProfile?: boolean;
+}): Promise<void> {
+  const cleanName = params.displayName.trim().slice(0, 80);
+  if (cleanName.length < 1) {
+    throw new Error('INVALID_DISPLAY_NAME');
+  }
+  const path = `users/${params.targetUid}`;
+  try {
+    await updateDoc(doc(db, 'users', params.targetUid), {
+      displayName: cleanName,
+      country: params.country,
+      updatedAt: serverTimestamp(),
+    });
+    if (params.syncDoctorProfile) {
+      await updateDoc(doc(db, 'doctors', params.targetUid), {
+        displayName: cleanName,
+        country: params.country,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+    await logAudit({
+      actorUid: params.adminUid,
+      action: 'account_updated_by_admin',
+      subjectUid: params.targetUid,
+      reason: `${cleanName} (${params.country})`,
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);

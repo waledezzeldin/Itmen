@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { Clock, LogOut, RefreshCw, ShieldAlert, Stethoscope } from 'lucide-react';
+import { Clock, Globe, LogOut, RefreshCw, ShieldAlert, Stethoscope } from 'lucide-react';
 import {
   auth,
   ConfirmationResult,
@@ -152,6 +152,48 @@ function MainApp() {
 
   const isSuperAdmin = isUserSuperAdmin(user);
   const isAdmin = isSuperAdmin || adminMember?.status === 'active' || resolvedRole === 'admin';
+
+  const handleUpdateProfile = useCallback(
+    async (patch: Partial<UserProfile>) => {
+      if (!user) return;
+      const nextLocale = patch.locale || profile?.locale || locale;
+      const nextDialect =
+        patch.dialect || profile?.dialect || (nextLocale === 'ar' ? 'egyptian' : 'english');
+      if (profile) {
+        const merged: UserProfile = {
+          ...profile,
+          ...patch,
+          locale: nextLocale,
+          dialect: nextDialect,
+        };
+        await createOrUpdateUserProfile(user.uid, merged, false);
+        setProfile(merged);
+      } else {
+        const created: Omit<UserProfile, 'uid' | 'createdAt' | 'updatedAt'> = {
+          displayName:
+            patch.displayName ||
+            adminMember?.displayName ||
+            user.displayName ||
+            (nextLocale === 'ar' ? 'مسؤول النظام' : 'Admin'),
+          locale: nextLocale,
+          dialect: nextDialect,
+          country: patch.country || 'EG',
+          checkinTime: '21:00',
+          reminderEnabled: false,
+          consentVersion: CONSENT_VERSION,
+          consentSignedAt: new Date().toISOString(),
+          isDoctor: false,
+          doctorStatus: 'none',
+          theme: patch.theme || 'light',
+        };
+        await createOrUpdateUserProfile(user.uid, created, true, user.email, user.phoneNumber || undefined);
+        const loaded = await getUserProfile(user.uid);
+        if (loaded) setProfile(loaded);
+      }
+      if (patch.locale) setLocale(patch.locale);
+    },
+    [user, profile, locale, adminMember?.displayName]
+  );
 
   // Online/offline listener
   useEffect(() => {
@@ -876,28 +918,51 @@ function MainApp() {
 
       {/* Clean 3-Zone Top Bar (Role-Dedicated Interface) */}
       <header className="sticky top-0 z-30 pt-safe bg-[var(--surface)]/92 backdrop-blur-md border-b border-[var(--line)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 min-h-14 py-1.5 flex items-center justify-between gap-2 sm:gap-3">
           {/* Zone 1: Brand Icon + Wordmark + Active Role Badge */}
           <button
             type="button"
             onClick={() => setNotificationsOpen(false)}
-            className="flex items-center gap-2.5 min-w-0 cursor-pointer text-start"
+            className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink overflow-hidden cursor-pointer text-start"
           >
             <img
               src="/app-icon-mark.png"
               alt={t(activeLocale, 'appName')}
-              className="w-8 h-8 rounded-full bg-white p-0.5 ring-1 ring-[var(--line)] object-contain shrink-0"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white p-0.5 ring-1 ring-[var(--line)] object-contain shrink-0"
             />
-            <span className="text-xl font-bold tracking-tight text-[var(--primary)] whitespace-nowrap">
+            <span className="text-base sm:text-xl font-bold tracking-tight text-[var(--primary)] whitespace-nowrap shrink-0">
               {t(activeLocale, 'appName')}
             </span>
-            <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--primary-soft)] text-[var(--primary)] whitespace-nowrap">
+            <span className="text-[10px] sm:text-[11px] font-semibold px-2 sm:px-2.5 py-0.5 rounded-full bg-[var(--primary-soft)] text-[var(--primary)] whitespace-nowrap truncate max-w-[96px] sm:max-w-none">
               {roleBadgeLabel}
             </span>
           </button>
 
-          {/* Zone 2 & 3: Sign Out & C03 HelpButton (no in-app role switching) */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 2 & 3: Language, Notifications, Sign Out & C03 HelpButton */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {user && (
+              <button
+                type="button"
+                onClick={() => {
+                  const nextLocale: Locale = activeLocale === 'ar' ? 'en' : 'ar';
+                  const nextDialect =
+                    nextLocale === 'en'
+                      ? 'english'
+                      : profile?.dialect === 'english' || !profile?.dialect
+                        ? 'egyptian'
+                        : profile.dialect;
+                  handleUpdateProfile({ locale: nextLocale, dialect: nextDialect }).catch(() => {});
+                }}
+                aria-label={activeLocale === 'ar' ? 'Switch to English' : 'التحويل إلى العربية'}
+                title={activeLocale === 'ar' ? 'Switch to English' : 'التحويل إلى العربية'}
+                className={`${
+                  resolvedRole === 'admin' ? 'inline-flex' : 'hidden sm:inline-flex'
+                } items-center justify-center gap-1 min-h-[36px] px-2.5 rounded-full border border-[var(--line)] bg-[var(--bg)] text-xs font-semibold text-[var(--ink-2)] hover:border-[var(--primary)]/50 hover:text-[var(--primary)] cursor-pointer shrink-0`}
+              >
+                <Globe className="w-3.5 h-3.5 shrink-0" />
+                <span>{activeLocale === 'ar' ? 'EN' : 'ع'}</span>
+              </button>
+            )}
             {user && (
               <NotificationBellButton
                 items={notifications}
@@ -912,9 +977,11 @@ function MainApp() {
             <button
               type="button"
               onClick={() => signOut(auth)}
-              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-full border border-[var(--line)] bg-[var(--bg)] text-xs font-medium text-[var(--danger)] hover:border-[var(--danger)]/50 cursor-pointer"
+              aria-label={activeLocale === 'ar' ? 'تسجيل الخروج' : 'Sign out'}
+              title={activeLocale === 'ar' ? 'تسجيل الخروج' : 'Sign out'}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[36px] min-w-[36px] px-2 sm:px-3 rounded-full border border-[var(--line)] bg-[var(--bg)] text-xs font-medium text-[var(--danger)] hover:border-[var(--danger)]/50 cursor-pointer shrink-0"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span className="hidden sm:inline">
                 {activeLocale === 'ar' ? 'تسجيل الخروج' : 'Sign out'}
               </span>
@@ -923,6 +990,7 @@ function MainApp() {
             {resolvedRole !== 'admin' && profile && (
               <HelpButton
                 locale={activeLocale}
+                compactMobile
                 onClick={() => {
                   setHelpOpen(true);
                   logAudit({ actorUid: profile.uid, action: 'safety_screen_opened' }).catch(() => {});
@@ -1044,7 +1112,51 @@ function MainApp() {
           />
         ) : (
           <>
-            {resolvedRole === 'client' && profile && subject && profile.uid === user.uid && subject.uid === user.uid && (
+            {(resolvedRole === 'client' || resolvedRole === 'doctor') &&
+              profile &&
+              profile.uid === user.uid &&
+              profile.accountStatus === 'suspended' && (
+                <div className="max-w-lg mx-auto py-12">
+                  <Card className="space-y-4 text-center">
+                    <div className="text-xl font-bold text-[var(--danger)]">
+                      {activeLocale === 'ar' ? 'تم إيقاف حسابك مؤقتاً' : 'Your account is suspended'}
+                    </div>
+                    <p className="text-sm text-[var(--ink-2)] leading-relaxed">
+                      {activeLocale === 'ar'
+                        ? 'قام مسؤول النظام بإيقاف الوصول إلى هذا الحساب مؤقتاً. تواصل مع إدارة المنصة لإعادة التفعيل.'
+                        : 'An administrator has temporarily suspended access to this account. Please contact platform support to request reactivation.'}
+                    </p>
+                    {profile.suspendedReason && (
+                      <div className="rounded-[12px] bg-[var(--danger)]/10 border border-[var(--danger)]/30 px-4 py-2.5 text-sm text-[var(--danger)]">
+                        {activeLocale === 'ar' ? 'السبب: ' : 'Reason: '}
+                        {profile.suspendedReason}
+                      </div>
+                    )}
+                    {resolvedRole === 'client' && (
+                      <div className="rounded-[12px] bg-[var(--bg)] border border-[var(--line)] px-4 py-3 text-xs text-[var(--mute)] leading-relaxed">
+                        {activeLocale === 'ar'
+                          ? `لو في حالة طوارئ أو محتاج مساعدة فورية، اتصل بالإسعاف (${countryCfg.emergencyAmbulance}) أو خط الدعم النفسي (${countryCfg.mentalHealthHotline}).`
+                          : `In an emergency, please call local emergency services (${countryCfg.emergencyAmbulance}) or the mental health hotline (${countryCfg.mentalHealthHotline}).`}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                      <Button variant="secondary" onClick={() => loadAllUserData(user)}>
+                        {t(activeLocale, 'retry')}
+                      </Button>
+                      <Button variant="danger" onClick={() => signOut(auth)}>
+                        {activeLocale === 'ar' ? 'تسجيل الخروج' : 'Sign out'}
+                      </Button>
+                    </div>
+                  </Card>
+                </div>
+              )}
+
+            {resolvedRole === 'client' &&
+              profile &&
+              subject &&
+              profile.uid === user.uid &&
+              subject.uid === user.uid &&
+              profile.accountStatus !== 'suspended' && (
               <PatientPortal
                 key={user.uid}
                 profile={profile}
@@ -1064,23 +1176,24 @@ function MainApp() {
                 supportingSignal={supportingSignal}
                 onTriggerSafety={openSafety}
                 onReload={() => loadAllUserData(user)}
-                onUpdateProfile={async (patch) => {
-                  const merged = { ...profile, ...patch };
-                  await createOrUpdateUserProfile(user.uid, merged, false);
-                  setProfile(merged);
-                  if (patch.locale) setLocale(patch.locale);
-                }}
+                onUpdateProfile={handleUpdateProfile}
                 onSignOut={() => signOut(auth)}
               />
             )}
 
-            {resolvedRole === 'doctor' && profile && profile.uid === user.uid && (
+            {resolvedRole === 'doctor' &&
+              profile &&
+              profile.uid === user.uid &&
+              profile.accountStatus !== 'suspended' && (
               <DoctorPortal
                 key={user.uid}
                 profile={profile}
                 linksAsDoctor={linksAsMember.filter((l) => l.memberUid === user.uid)}
                 isAdmin={isAdmin}
                 onReload={() => loadAllUserData(user)}
+                onUpdateProfile={handleUpdateProfile}
+                onOpenNotifications={openNotifications}
+                onSignOut={() => signOut(auth)}
               />
             )}
 
@@ -1090,6 +1203,12 @@ function MainApp() {
                 adminUid={profile?.uid || user.uid}
                 locale={activeLocale}
                 isAdmin={isAdmin}
+                profile={profile}
+                adminMember={adminMember}
+                isSuperAdmin={isSuperAdmin}
+                onUpdateProfile={handleUpdateProfile}
+                onOpenNotifications={openNotifications}
+                onSignOut={() => signOut(auth)}
               />
             )}
           </>

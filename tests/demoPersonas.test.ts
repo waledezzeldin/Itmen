@@ -8,7 +8,7 @@ describe('demoPersonas.buildDemoPersonas', () => {
   const fixedToday = new Date(2026, 11, 13, 12, 0, 0);
   const personas = buildDemoPersonas({
     doctorUid: 'doc123456789',
-    doctorName: 'د. أحمد سامي',
+    doctorName: 'Dr. Ahmed Sami',
     today: fixedToday,
   });
 

@@ -12,6 +12,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import {
   AlertTriangle,
   Banknote,
+  Bell,
   Calendar,
   Check,
   CheckCircle2,
@@ -22,6 +23,7 @@ import {
   Pill,
   RefreshCw,
   Search,
+  Settings,
   Sparkles,
   UserPlus,
   Users,
@@ -92,12 +94,22 @@ import {
   QuestionnaireTrendChart,
 } from '../components/DoctorTrendCharts';
 import { isModuleSelectable, MODULE_CATALOGUE } from '../shared/questionBank';
+import { assessRiskRules, safetySeverityLabel, stabilityBandForScore } from '../shared/riskEngine';
 import { acknowledgeNotificationsForAlert, notifyEvent } from '../lib/notifications';
 import { generatePreVisitSummary } from '../lib/agentClient';
 import { DoctorMedicationsPanel } from '../components/DoctorMedicationsPanel';
 import { DoctorTeamNotesPanel } from '../components/DoctorTeamNotesPanel';
 import { DoctorEarningsPanel } from '../components/DoctorEarningsPanel';
-import { BackIcon, Button, Card, RiskBadge } from '../components/ui';
+import { AccountSettingsPanel } from '../components/AccountSettingsPanel';
+import {
+  BackIcon,
+  BottomShortcutNav,
+  Button,
+  Card,
+  RiskBadge,
+  StabilityBadge,
+  type BottomShortcutNavItem,
+} from '../components/ui';
 
 interface PatientRow {
   link: CareLink;
@@ -109,11 +121,17 @@ export function DoctorPortal({
   linksAsDoctor,
   isAdmin,
   onReload,
+  onUpdateProfile,
+  onOpenNotifications,
+  onSignOut,
 }: {
   profile: UserProfile;
   linksAsDoctor: CareLink[];
   isAdmin: boolean;
   onReload: () => Promise<void>;
+  onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void>;
+  onOpenNotifications: () => void;
+  onSignOut: () => void;
 }) {
   const locale = profile.locale;
   const [doctorDoc, setDoctorDoc] = useState<DoctorProfile | null>(null);
@@ -128,7 +146,7 @@ export function DoctorPortal({
   const [regSaving, setRegSaving] = useState(false);
 
   // Triage List (D1)
-  const [portalSection, setPortalSection] = useState<'patients' | 'earnings'>('patients');
+  const [portalSection, setPortalSection] = useState<'patients' | 'earnings' | 'profile'>('patients');
   const [commissions, setCommissions] = useState<DoctorCommission[]>([]);
   const [settlements, setSettlements] = useState<DoctorSettlement[]>([]);
   const [loadingEarnings, setLoadingEarnings] = useState(false);
@@ -410,8 +428,56 @@ export function DoctorPortal({
     const openAlerts = alerts.filter((a) => !a.ackAt);
     const latestSummary = summaries[0];
 
+    const doctorDetailNavItems: BottomShortcutNavItem[] = [
+      {
+        id: 'patients',
+        label: locale === 'ar' ? 'المرضى' : 'Patients',
+        icon: Users,
+        active: true,
+        onClick: () => {
+          setActiveRow(null);
+          setPortalSection('patients');
+        },
+        activeColor: 'var(--primary)',
+        activeSoft: 'var(--primary-soft)',
+      },
+      {
+        id: 'earnings',
+        label: locale === 'ar' ? 'الأرباح' : 'Profits',
+        icon: Banknote,
+        active: false,
+        onClick: () => {
+          setActiveRow(null);
+          setPortalSection('earnings');
+        },
+        activeColor: 'var(--warm)',
+        activeSoft: 'var(--warm-soft)',
+      },
+      {
+        id: 'alerts',
+        label: locale === 'ar' ? 'الإشعارات' : 'Alerts',
+        icon: Bell,
+        active: false,
+        onClick: onOpenNotifications,
+        activeColor: 'var(--sky)',
+        activeSoft: 'var(--sky-soft)',
+      },
+      {
+        id: 'profile',
+        label: locale === 'ar' ? 'الإعدادات' : 'Settings',
+        icon: Settings,
+        active: false,
+        onClick: () => {
+          setActiveRow(null);
+          setPortalSection('profile');
+        },
+        activeColor: 'var(--lavender)',
+        activeSoft: 'var(--lavender-soft)',
+      },
+    ];
+
     return (
-      <div className="space-y-6">
+      <div className="space-y-6 pb-24">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--line)] pb-4">
           <div className="flex items-center gap-3">
@@ -426,6 +492,25 @@ export function DoctorPortal({
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-2xl font-bold">{subj.displayName}</h1>
                 <RiskBadge level={subj.currentRiskLevel} locale={locale} />
+                {(() => {
+                  const latest = checkins[0];
+                  if (!latest) return null;
+                  const computed =
+                    typeof latest.scores.stabilityScore === 'number'
+                      ? {
+                          score: latest.scores.stabilityScore,
+                          band: latest.scores.stabilityBand ?? stabilityBandForScore(latest.scores.stabilityScore),
+                        }
+                      : (() => {
+                          const r = assessRiskRules({
+                            scores: latest.scores,
+                            freeText: latest.freeText,
+                            recentCheckins: checkins.slice(1),
+                          });
+                          return { score: r.stabilityScore, band: r.stabilityBand };
+                        })();
+                  return <StabilityBadge score={computed.score} band={computed.band} locale={locale} />;
+                })()}
                 <span className="text-xs font-medium px-2.5 py-0.5 rounded-[8px] bg-[var(--primary-soft)] text-[var(--primary)]">
                   {getDoctorRoleLabel(resolveDoctorRole(activeRow.link), locale)}
                 </span>
@@ -503,26 +588,54 @@ export function DoctorPortal({
                   {locale === 'ar' ? 'سجل الإجابات اليومية' : 'Daily Check-in Log'}
                 </h3>
                 <div className="divide-y divide-[var(--line)]">
-                  {checkins.slice(0, 10).map((c) => (
-                    <div key={c.date} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2.5 text-sm flex-wrap">
-                          <span className="font-code font-semibold tabular-nums">{c.date}</span>
-                          <RiskBadge level={c.riskLevel} locale={locale} />
-                          <span className="text-xs text-[var(--mute)] tabular-nums">
-                            Mood {c.scores.mood ?? '—'}/10 · Sleep {c.scores.sleepHours ?? '—'}h
-                          </span>
-                          {c.scores.missedMedicationNames && c.scores.missedMedicationNames.length > 0 && (
-                            <span className="text-xs font-medium text-[var(--danger)]">
-                              · {locale === 'ar' ? 'دواء فائت:' : 'Missed:'}{' '}
-                              {c.scores.missedMedicationNames.join(', ')}
+                  {checkins.slice(0, 10).map((c, idx) => {
+                    const fallback =
+                      typeof c.scores.stabilityScore === 'number' && c.scores.safetySeverity !== undefined
+                        ? null
+                        : assessRiskRules({
+                            scores: c.scores,
+                            freeText: c.freeText,
+                            recentCheckins: checkins.slice(idx + 1),
+                          });
+                    const stabilityScore = c.scores.stabilityScore ?? fallback?.stabilityScore ?? 100;
+                    const stabilityBand =
+                      c.scores.stabilityBand ?? fallback?.stabilityBand ?? stabilityBandForScore(stabilityScore);
+                    const safetySev = c.scores.safetySeverity ?? fallback?.safetySeverity ?? 0;
+                    return (
+                      <div key={c.date} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 text-sm flex-wrap">
+                            <span className="font-code font-semibold tabular-nums">{c.date}</span>
+                            <RiskBadge level={c.riskLevel} locale={locale} />
+                            <StabilityBadge score={stabilityScore} band={stabilityBand} locale={locale} />
+                            {safetySev >= 1 && (
+                              <span
+                                className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${
+                                  safetySev >= 4
+                                    ? 'bg-[var(--danger)]/10 border-[var(--danger)]/30 text-[var(--danger)]'
+                                    : safetySev >= 2
+                                    ? 'bg-[var(--risk-orange)]/10 border-[var(--risk-orange)]/30 text-[var(--risk-orange)]'
+                                    : 'bg-[var(--risk-yellow)]/10 border-[var(--risk-yellow)]/30 text-[var(--risk-yellow)]'
+                                }`}
+                              >
+                                {safetySeverityLabel(safetySev, locale)}
+                              </span>
+                            )}
+                            <span className="text-xs text-[var(--mute)] tabular-nums">
+                              Mood {c.scores.mood ?? '—'}/10 · Sleep {c.scores.sleepHours ?? '—'}h
                             </span>
-                          )}
+                            {c.scores.missedMedicationNames && c.scores.missedMedicationNames.length > 0 && (
+                              <span className="text-xs font-medium text-[var(--danger)]">
+                                · {locale === 'ar' ? 'دواء فائت:' : 'Missed:'}{' '}
+                                {c.scores.missedMedicationNames.join(', ')}
+                              </span>
+                            )}
+                          </div>
+                          {c.freeText && <p className="text-sm text-[var(--ink-2)]">{c.freeText}</p>}
                         </div>
-                        {c.freeText && <p className="text-sm text-[var(--ink-2)]">{c.freeText}</p>}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </Card>
             </div>
@@ -950,15 +1063,9 @@ export function DoctorPortal({
                         }`}
                       >
                         <span className="font-medium block">{locale === 'ar' ? mod.labelAr : mod.labelEn}</span>
-                        {mod.status !== 'in_use' && (
-                          <span className={`text-[11px] block ${mod.status === 'specialist_required' ? 'text-[var(--danger)]' : 'text-[var(--warm)]'}`}>
-                            {mod.status === 'draft'
-                              ? locale === 'ar'
-                                ? 'مسودة — في انتظار المراجعة الإكلينيكية'
-                                : 'Draft — pending clinical review'
-                              : locale === 'ar'
-                              ? 'محتاج أسئلة من أخصائي قبل التفعيل'
-                              : 'Needs specialist-written items first'}
+                        {mod.status === 'specialist_required' && (
+                          <span className="text-[11px] block text-[var(--mute)]">
+                            {locale === 'ar' ? 'قريبًا' : 'Coming soon'}
                           </span>
                         )}
                         {(mod.noteAr || mod.noteEn) && (
@@ -1020,6 +1127,10 @@ export function DoctorPortal({
             </div>
           </div>
         )}
+        <BottomShortcutNav
+          items={doctorDetailNavItems}
+          ariaLabel={locale === 'ar' ? 'تنقل بوابة الطبيب' : 'Doctor portal navigation'}
+        />
       </div>
     );
   }
@@ -1117,99 +1228,135 @@ export function DoctorPortal({
     }
   };
 
+  const doctorNavItems: BottomShortcutNavItem[] = [
+    {
+      id: 'patients',
+      label: locale === 'ar' ? 'المرضى' : 'Patients',
+      icon: Users,
+      active: portalSection === 'patients',
+      onClick: () => setPortalSection('patients'),
+      activeColor: 'var(--primary)',
+      activeSoft: 'var(--primary-soft)',
+      badgeCount: pendingDoctorLinks.length,
+    },
+    {
+      id: 'earnings',
+      label: locale === 'ar' ? 'الأرباح' : 'Profits',
+      icon: Banknote,
+      active: portalSection === 'earnings',
+      onClick: () => setPortalSection('earnings'),
+      activeColor: 'var(--warm)',
+      activeSoft: 'var(--warm-soft)',
+    },
+    {
+      id: 'alerts',
+      label: locale === 'ar' ? 'الإشعارات' : 'Alerts',
+      icon: Bell,
+      active: false,
+      onClick: onOpenNotifications,
+      activeColor: 'var(--sky)',
+      activeSoft: 'var(--sky-soft)',
+    },
+    {
+      id: 'profile',
+      label: locale === 'ar' ? 'الإعدادات' : 'Settings',
+      icon: Settings,
+      active: portalSection === 'profile',
+      onClick: () => setPortalSection('profile'),
+      activeColor: 'var(--lavender)',
+      activeSoft: 'var(--lavender-soft)',
+    },
+  ];
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-24">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold">{t(locale, 'D1_title')}</h1>
+          <h1 className="text-2xl font-bold">
+            {portalSection === 'earnings'
+              ? locale === 'ar'
+                ? 'الأرباح والعمولات'
+                : 'Earnings & Settlements'
+              : portalSection === 'profile'
+                ? locale === 'ar'
+                  ? 'الحساب والإعدادات'
+                  : 'Profile & Settings'
+                : t(locale, 'D1_title')}
+          </h1>
           <p className="text-sm text-[var(--mute)]">
             د. {doctorDoc.displayName} · {doctorDoc.clinicName} · {doctorDoc.licenseNo}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <Button
-            variant="secondary"
-            disabled={seedingDemo}
-            onClick={async () => {
-              setSeedingDemo(true);
-              try {
-                await seedCompetitionDemoPersonas(profile.uid, profile.displayName);
-                await onReload();
-              } finally {
-                setSeedingDemo(false);
-              }
-            }}
-          >
-            <Sparkles className="w-4 h-4 text-[var(--primary)]" strokeWidth={1.75} />
-            <span>{seedingDemo ? t(locale, 'loading') : t(locale, 'D1_loadDemo')}</span>
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              setShowRedeemCodeBox((prev) => !prev);
-              setRedeemError('');
-              setRedeemSuccessMsg('');
-            }}
-          >
-            <KeyRound className="w-4 h-4 text-[var(--primary)]" strokeWidth={1.75} />
-            <span>{locale === 'ar' ? 'إضافة مريض بكود' : 'Add Patient by Code'}</span>
-          </Button>
-          <Button
-            variant="primary"
-            onClick={async () => {
-              const inv = await createInviteCode({
-                creatorUid: profile.uid,
-                creatorName: profile.displayName,
-                creatorRole: 'doctor',
-                targetType: 'patient',
-                relation: 'doctor',
-                permissions: { receiveAlerts: true, submitReports: false, viewReportContentBySubject: false },
-              });
-              setCopiedInvite(null);
-              setPatientInvite(inv);
-            }}
-          >
-            <UserPlus className="w-4 h-4" strokeWidth={1.75} />
-            <span>{t(locale, 'D1_invitePatient')}</span>
-          </Button>
-        </div>
-      </div>
-
-      {/* Portal Section Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)]">
-          {[
-            { id: 'patients' as const, label: locale === 'ar' ? 'المرضى' : 'Patients', icon: Users },
-            { id: 'earnings' as const, label: locale === 'ar' ? 'الأرباح والعمولات' : 'Earnings & Settlements', icon: Banknote },
-          ].map((sec) => {
-            const Icon = sec.icon;
-            return (
-              <button
-                key={sec.id}
-                type="button"
-                onClick={() => setPortalSection(sec.id)}
-                className={`px-4 py-2 rounded-[8px] text-sm font-medium cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-                  portalSection === sec.id
-                    ? 'bg-[var(--primary)] text-white'
-                    : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
-                }`}
+          {portalSection === 'earnings' ? (
+            <Button variant="secondary" onClick={loadEarnings}>
+              <RefreshCw className="w-4 h-4 text-[var(--primary)]" strokeWidth={1.75} />
+              <span>{locale === 'ar' ? 'تحديث' : 'Refresh'}</span>
+            </Button>
+          ) : portalSection === 'patients' ? (
+            <>
+              <Button
+                variant="secondary"
+                disabled={seedingDemo}
+                onClick={async () => {
+                  setSeedingDemo(true);
+                  try {
+                    await seedCompetitionDemoPersonas(profile.uid, profile.displayName);
+                    await onReload();
+                  } finally {
+                    setSeedingDemo(false);
+                  }
+                }}
               >
-                <Icon className="w-4 h-4" strokeWidth={1.75} />
-                <span>{sec.label}</span>
-              </button>
-            );
-          })}
+                <Sparkles className="w-4 h-4 text-[var(--primary)]" strokeWidth={1.75} />
+                <span>{seedingDemo ? t(locale, 'loading') : t(locale, 'D1_loadDemo')}</span>
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setShowRedeemCodeBox((prev) => !prev);
+                  setRedeemError('');
+                  setRedeemSuccessMsg('');
+                }}
+              >
+                <KeyRound className="w-4 h-4 text-[var(--primary)]" strokeWidth={1.75} />
+                <span>{locale === 'ar' ? 'إضافة مريض بكود' : 'Add Patient by Code'}</span>
+              </Button>
+              <Button
+                variant="primary"
+                onClick={async () => {
+                  const inv = await createInviteCode({
+                    creatorUid: profile.uid,
+                    creatorName: profile.displayName,
+                    creatorRole: 'doctor',
+                    targetType: 'patient',
+                    relation: 'doctor',
+                    permissions: { receiveAlerts: true, submitReports: false, viewReportContentBySubject: false },
+                  });
+                  setCopiedInvite(null);
+                  setPatientInvite(inv);
+                }}
+              >
+                <UserPlus className="w-4 h-4" strokeWidth={1.75} />
+                <span>{t(locale, 'D1_invitePatient')}</span>
+              </Button>
+            </>
+          ) : null}
         </div>
-        {portalSection === 'earnings' && (
-          <Button variant="ghost" onClick={loadEarnings} className="text-xs">
-            <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
-            <span>{locale === 'ar' ? 'تحديث' : 'Refresh'}</span>
-          </Button>
-        )}
       </div>
 
-      {portalSection === 'earnings' ? (
+      {portalSection === 'profile' ? (
+        <AccountSettingsPanel
+          role="doctor"
+          profile={profile}
+          locale={locale}
+          doctorDoc={doctorDoc}
+          onUpdateProfile={onUpdateProfile}
+          onOpenNotifications={onOpenNotifications}
+          onSignOut={onSignOut}
+        />
+      ) : portalSection === 'earnings' ? (
         <DoctorEarningsPanel
           locale={locale}
           commissions={commissions}
@@ -1469,6 +1616,10 @@ export function DoctorPortal({
       )}
         </>
       )}
+      <BottomShortcutNav
+        items={doctorNavItems}
+        ariaLabel={locale === 'ar' ? 'تنقل بوابة الطبيب' : 'Doctor portal navigation'}
+      />
     </div>
   );
 }

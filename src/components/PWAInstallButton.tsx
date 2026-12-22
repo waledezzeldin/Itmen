@@ -50,7 +50,7 @@ export function PWAInstallButton({
         <BottomSheet
           open={showIOSGuide}
           onClose={() => setShowIOSGuide(false)}
-          title={locale === 'ar' ? 'تثبيت اطمّن على الآيفون' : 'Install Itmen on iPhone / iPad'}
+          title={locale === 'ar' ? 'تثبيت اطمّن على الآيفون' : 'Install Etamman on iPhone / iPad'}
         >
           <div className="space-y-4">
             <div className="p-4 rounded-[18px] bg-[var(--sky-soft)]/60 border border-[var(--sky)]/25 space-y-3 text-sm text-[var(--ink)]">

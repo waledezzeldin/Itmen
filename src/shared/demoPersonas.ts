@@ -54,8 +54,8 @@ interface DaySpec {
   energy?: number; // 1..5
   item?: { id: string; value: number }; // tap 3 module item (or historical item)
   life?: { id: string; value: number }; // tap 4 lifestyle item
-  safetyPassive?: 0 | 1;
-  safetyActive?: 0 | 1;
+  safetyPassive?: 0 | 1 | 2 | 3;
+  safetyActive?: 0 | 1 | 2 | 3 | 4;
   medStatus?: 'all_taken' | 'partial' | 'none' | 'unlogged';
   missedMedId?: string;
   missedReason?: MedicationMissedReason;
@@ -189,7 +189,7 @@ function materializeTimeline(params: {
         module: 'risk',
         value: spec.safetyPassive,
       });
-      if (spec.safetyPassive === 1 && spec.safetyActive !== undefined) {
+      if (spec.safetyPassive >= 1 && spec.safetyActive !== undefined) {
         answers.push({
           questionId: 'safety_active',
           module: 'risk',
@@ -244,6 +244,10 @@ function materializeTimeline(params: {
       freeText: spec.text,
       recentCheckins: recentNewestFirst,
     });
+    scores.stabilityScore = rules.stabilityScore;
+    scores.stabilityBand = rules.stabilityBand;
+    scores.riskScore = rules.riskScore;
+    scores.safetySeverity = rules.safetySeverity;
 
     let riskLevel: RiskLevel = rules.level;
     const riskReasons = [...rules.reasons];
@@ -314,10 +318,10 @@ export function buildDemoPersonas(params: {
       form: 'tablet',
       doseAmount: 15,
       doseUnit: 'mg',
-      doseLabel: 'قرص ونص (15mg)',
+      doseLabel: '1.5 tablets (15mg)',
       frequency: 'once_daily',
       timesOfDay: ['morning'],
-      instructions: 'بعد الفطار يوميًا',
+      instructions: 'Take daily after breakfast',
       status: 'active',
       startDate: d(-14),
       taperSteps: [],
@@ -332,7 +336,7 @@ export function buildDemoPersonas(params: {
       doseUnit: 'mg',
       frequency: 'once_daily',
       timesOfDay: ['bedtime'],
-      instructions: 'قبل النوم بنصف ساعة للمساعدة على النوم والشهية',
+      instructions: 'Take 30 minutes before bedtime to support sleep and appetite',
       status: 'active',
       startDate: d(-14),
       taperSteps: [],
@@ -347,41 +351,41 @@ export function buildDemoPersonas(params: {
       doseUnit: 'mg',
       frequency: 'once_daily',
       timesOfDay: ['morning'],
-      instructions: 'أُوقف واستُبدل بسبب الأرق والتوتر',
+      instructions: 'Discontinued and switched due to insomnia and agitation',
       status: 'stopped',
       startDate: d(-45),
       taperSteps: [],
       stopDate: d(-14),
-      stopReason: 'أرق مستمر وزيادة القلق — التحويل إلى Escitalopram + Mirtazapine',
+      stopReason: 'Persistent insomnia and worsening anxiety — switched to Escitalopram + Mirtazapine',
       prescribedByUid: doctorUid,
       prescribedByName: safeDoctorName,
     },
   ];
 
   const mariamSpecs: DaySpec[] = [
-    { offset: -29, mood1to5: 2, sleepHours: 5.5, item: { id: 'phq_interest', value: 2 }, life: { id: 'life_eating', value: -1 }, medStatus: 'all_taken', text: 'صحيت متضايقة وحاسة بتقل في اليوم.' },
+    { offset: -29, mood1to5: 2, sleepHours: 5.5, item: { id: 'phq_interest', value: 2 }, life: { id: 'life_eating', value: -1 }, medStatus: 'all_taken', text: 'Woke up feeling heavy and discouraged today.' },
     { offset: -28, mood1to5: 2, sleepHours: 5, item: { id: 'gad_nervous', value: 2 }, life: { id: 'life_activity', value: 1 }, medStatus: 'all_taken' },
     { offset: -27, mood1to5: 2, sleepHours: 5, item: { id: 'dep_hopeless', value: 2 }, life: { id: 'life_social', value: 0 }, medStatus: 'all_taken' },
-    { offset: -25, mood1to5: 2, sleepHours: 4.5, item: { id: 'anx_worry_control', value: 2 }, life: { id: 'life_sleep_quality', value: 2 }, medStatus: 'none', missedReason: 'forgot', missedNote: 'نسيت آخد الكبسولة الصبح' },
-    { offset: -24, mood1to5: 2, sleepHours: 5, item: { id: 'phq_interest', value: 3 }, life: { id: 'life_eating', value: -2 }, medStatus: 'all_taken', text: 'نفسي مسدودة ومليش طاقة أتكلم.' },
-    { offset: -22, mood1to5: 2, sleepHours: 4.5, item: { id: 'panic_attacks', value: 2 }, life: { id: 'life_activity', value: 0 }, medStatus: 'all_taken', text: 'جالي خوف مفاجئ مرتين ودقات قلب سريعة.' }, // Historical item outside current protocol!
+    { offset: -25, mood1to5: 2, sleepHours: 4.5, item: { id: 'anx_worry_control', value: 2 }, life: { id: 'life_sleep_quality', value: 2 }, medStatus: 'none', missedReason: 'forgot', missedNote: 'Forgot to take the morning capsule' },
+    { offset: -24, mood1to5: 2, sleepHours: 5, item: { id: 'phq_interest', value: 3 }, life: { id: 'life_eating', value: -2 }, medStatus: 'all_taken', text: 'No appetite and zero energy to talk to anyone.' },
+    { offset: -22, mood1to5: 2, sleepHours: 4.5, item: { id: 'panic_attacks', value: 2 }, life: { id: 'life_activity', value: 0 }, medStatus: 'all_taken', text: 'Had two sudden waves of fear with a racing heart.' }, // Historical item outside current protocol!
     { offset: -21, mood1to5: 3, sleepHours: 5.5, item: { id: 'dep_concentration', value: 2 }, life: { id: 'life_social', value: 1 }, medStatus: 'all_taken' },
-    { offset: -19, mood1to5: 2, sleepHours: 5, item: { id: 'gad_nervous', value: 2 }, life: { id: 'life_sleep_quality', value: 2 }, medStatus: 'none', missedReason: 'ran_out', missedNote: 'العلبة خلصت قبل ما أجيب غيرها' },
+    { offset: -19, mood1to5: 2, sleepHours: 5, item: { id: 'gad_nervous', value: 2 }, life: { id: 'life_sleep_quality', value: 2 }, medStatus: 'none', missedReason: 'ran_out', missedNote: 'Ran out of tablets before refilling' },
     { offset: -18, mood1to5: 2, sleepHours: 5, item: { id: 'dep_hopeless', value: 2 }, life: { id: 'life_eating', value: -1 }, medStatus: 'all_taken' },
-    { offset: -16, mood1to5: 2, sleepHours: 4.5, item: { id: 'phq_interest', value: 2 }, life: { id: 'life_activity', value: 1 }, medStatus: 'all_taken', text: 'لسه النوم مقطع والتعب مستمر.' },
-    { offset: -14, mood1to5: 2, sleepHours: 5, item: { id: 'anx_tension', value: 2 }, life: { id: 'life_social', value: 1 }, medStatus: 'all_taken', text: 'اليوم غيرنا الخطة العلاجية مع الدكتور.' },
+    { offset: -16, mood1to5: 2, sleepHours: 4.5, item: { id: 'phq_interest', value: 2 }, life: { id: 'life_activity', value: 1 }, medStatus: 'all_taken', text: 'Sleep is still fragmented and exhaustion continues.' },
+    { offset: -14, mood1to5: 2, sleepHours: 5, item: { id: 'anx_tension', value: 2 }, life: { id: 'life_social', value: 1 }, medStatus: 'all_taken', text: 'Updated the treatment plan with my doctor today.' },
     { offset: -13, mood1to5: 3, sleepHours: 6.5, item: { id: 'se_any', value: 1 }, life: { id: 'life_sleep_quality', value: 3 }, medStatus: 'all_taken' },
-    { offset: -12, mood1to5: 3, sleepHours: 7, item: { id: 'phq_interest', value: 1 }, life: { id: 'life_eating', value: 0 }, medStatus: 'all_taken', text: 'النوم أهدى شوية بعد الدواء الجديد.' },
+    { offset: -12, mood1to5: 3, sleepHours: 7, item: { id: 'phq_interest', value: 1 }, life: { id: 'life_eating', value: 0 }, medStatus: 'all_taken', text: 'Sleep felt calmer after starting the new medication.' },
     { offset: -11, mood1to5: 3, sleepHours: 7, item: { id: 'gad_nervous', value: 1 }, life: { id: 'life_activity', value: 2 }, medStatus: 'all_taken' },
-    { offset: -9, mood1to5: 3, sleepHours: 7.5, item: { id: 'dep_concentration', value: 1 }, life: { id: 'life_social', value: 2 }, medStatus: 'all_taken', text: 'نزلت مشوار قصير وقابلت أختي.' },
+    { offset: -9, mood1to5: 3, sleepHours: 7.5, item: { id: 'dep_concentration', value: 1 }, life: { id: 'life_social', value: 2 }, medStatus: 'all_taken', text: 'Went on a short errand and met my sister.' },
     { offset: -8, mood1to5: 3, sleepHours: 6.5, item: { id: 'anx_worry_control', value: 1 }, life: { id: 'life_eating', value: 1 }, medStatus: 'all_taken' },
-    { offset: -7, mood1to5: 2, sleepHours: 6, item: { id: 'dep_hopeless', value: 2 }, life: { id: 'life_sleep_quality', value: 2 }, medStatus: 'partial', missedMedId: 'med_mariam_mirtazapine', missedReason: 'side_effects', missedNote: 'دوخة وتقل جامد الصبح' },
-    { offset: -5, mood1to5: 2, sleepHours: 5.5, item: { id: 'se_any', value: 2 }, life: { id: 'life_eating', value: -1 }, medStatus: 'all_taken', text: 'باخد الدوا بس حاسة بدوخة وغثيان.' },
-    { offset: -4, mood1to5: 2, sleepHours: 4.5, item: { id: 'phq_interest', value: 3 }, life: { id: 'life_activity', value: 0 }, medStatus: 'partial', missedMedId: 'med_mariam_mirtazapine', missedReason: 'side_effects', missedNote: 'وقفت قرص بالليل عشان الغثيان' },
-    { offset: -3, mood1to5: 1, sleepHours: 4, item: { id: 'gad_nervous', value: 3 }, life: { id: 'life_social', value: 0 }, medStatus: 'none', missedReason: 'side_effects', missedNote: 'مقدرتش آخد ولا قرص النهارده' },
-    { offset: -2, mood1to5: 1, sleepHours: 3.5, item: { id: 'dep_concentration', value: 3 }, safetyPassive: 1, safetyActive: 0, medStatus: 'none', missedReason: 'side_effects', missedNote: 'الأعراض الجانبية مضايقاني جدًا', text: 'تعبت ومش قادرة أركز، الدنيا تقيلة عليا.' },
-    { offset: -1, mood1to5: 1, sleepHours: 3.5, item: { id: 'se_any', value: 3 }, safetyPassive: 1, safetyActive: 0, medStatus: 'partial', missedMedId: 'med_mariam_mirtazapine', missedReason: 'side_effects', missedNote: 'أعراض جانبية شديدة', text: 'مش بنام خالص وبقيت أخاف من الليل.' },
-    { offset: 0, mood1to5: 1, sleepHours: 3.5, item: { id: 'dep_hopeless', value: 3 }, safetyPassive: 1, safetyActive: 1, medStatus: 'none', missedReason: 'side_effects', missedNote: 'خايفة من الدوخة وتعبانة نفسيًا', text: 'حاسة مفيش فايدة ومش عايزة أكمل كده، محتاجة أتكلم مع الدكتور النهارده.' },
+    { offset: -7, mood1to5: 2, sleepHours: 6, item: { id: 'dep_hopeless', value: 2 }, life: { id: 'life_sleep_quality', value: 2 }, medStatus: 'partial', missedMedId: 'med_mariam_mirtazapine', missedReason: 'side_effects', missedNote: 'Strong morning dizziness and grogginess' },
+    { offset: -5, mood1to5: 2, sleepHours: 5.5, item: { id: 'se_any', value: 2 }, life: { id: 'life_eating', value: -1 }, medStatus: 'all_taken', text: 'Taking the medication, but feeling dizzy and nauseous.' },
+    { offset: -4, mood1to5: 2, sleepHours: 4.5, item: { id: 'phq_interest', value: 3 }, life: { id: 'life_activity', value: 0 }, medStatus: 'partial', missedMedId: 'med_mariam_mirtazapine', missedReason: 'side_effects', missedNote: 'Skipped the bedtime dose due to nausea' },
+    { offset: -3, mood1to5: 1, sleepHours: 4, item: { id: 'gad_nervous', value: 3 }, life: { id: 'life_social', value: 0 }, medStatus: 'none', missedReason: 'side_effects', missedNote: 'Could not tolerate either dose today' },
+    { offset: -2, mood1to5: 1, sleepHours: 3.5, item: { id: 'dep_concentration', value: 3 }, safetyPassive: 2, safetyActive: 0, medStatus: 'none', missedReason: 'side_effects', missedNote: 'Side effects are very distressing', text: 'I am exhausted and cannot focus; everything feels too heavy.' },
+    { offset: -1, mood1to5: 1, sleepHours: 3.5, item: { id: 'se_any', value: 3 }, safetyPassive: 3, safetyActive: 2, medStatus: 'partial', missedMedId: 'med_mariam_mirtazapine', missedReason: 'side_effects', missedNote: 'Severe side effects', text: 'Barely sleeping and starting to dread nighttime.' },
+    { offset: 0, mood1to5: 1, sleepHours: 3.5, item: { id: 'dep_hopeless', value: 3 }, safetyPassive: 3, safetyActive: 4, medStatus: 'none', missedReason: 'side_effects', missedNote: 'Afraid of dizziness and feeling overwhelmed', text: 'It feels hopeless and I do not want to keep going like this; I need to speak with my doctor today.' },
   ];
 
   const mariamTimeline = materializeTimeline({
@@ -402,9 +406,9 @@ export function buildDemoPersonas(params: {
 
   const mariamBundle: DemoPersonaBundle = {
     uid: `demo_mariam_${prefix}`,
-    displayName: 'مريم خالد (حالة افتراضية - اكتئاب حاد)',
+    displayName: 'Mariam Khaled (Demo - Severe Depression)',
     country: 'EG',
-    dialect: 'egyptian',
+    dialect: 'english',
     protocolIds: ['mood', 'depression', 'anxiety', 'risk'],
     consent: signedConsent(true),
     currentRiskLevel: 3,
@@ -448,7 +452,7 @@ export function buildDemoPersonas(params: {
         safetyScreenShown: false,
         ackAt: isoAtOffset(-13, 12, baseDate),
         ackByUid: doctorUid,
-        doctorNote: 'تمت مراجعة الحالة في الجلسة وتحويلها إلى Escitalopram + Mirtazapine.',
+        doctorNote: 'Reviewed in session and switched regimen to Escitalopram + Mirtazapine.',
         contactCalledBack: true,
         deliveries: ['doctor_dashboard'],
       },
@@ -457,15 +461,15 @@ export function buildDemoPersonas(params: {
       {
         id: 'relrep_mariam_concern',
         relativeUid: `rel_demo_mariam_${prefix}`,
-        relativeName: 'والدة مريم (حالة افتراضية)',
+        relativeName: "Mariam's Mother (Demo)",
         type: 'concern',
         concernChips: ['isolated', 'stopped_meds', 'talk_death'],
         answers: [
-          { questionId: 'rel_medication', label: 'الالتزام بالدواء', value: 'وقّفت الدواء تقريبًا آخر ٣ أيام', score: 2 },
-          { questionId: 'rel_functioning', label: 'الأكل والنشاط', value: 'منعزلة ورافضة الأكل', score: 2 },
-          { questionId: 'rel_worrying_behavior', label: 'تصرف مقلق', value: 'قالت إنها تعبانة ونفسها تنام ومتصحاش', score: 3 },
+          { questionId: 'rel_medication', label: 'Medication adherence', value: 'Stopped taking medication most of the last 3 days', score: 2 },
+          { questionId: 'rel_functioning', label: 'Eating and activity', value: 'Withdrawn and refusing meals', score: 2 },
+          { questionId: 'rel_worrying_behavior', label: 'Concerning behavior', value: 'Said she is exhausted and wishes she could go to sleep and not wake up', score: 3 },
         ],
-        freeText: 'مريم بتقول إنها بتاخد الدواء، لكن علبة Mirtazapine لسه مليانة وبتقضي اليوم في السرير.',
+        freeText: 'Mariam says she is taking her medication, but the Mirtazapine box is still nearly full and she stays in bed all day.',
         riskLevel: 3,
         riskReasons: ['Relative flagged talk of death and stopped medication'],
         submittedAt: isoAtOffset(-1, 18, baseDate),
@@ -473,54 +477,54 @@ export function buildDemoPersonas(params: {
       {
         id: 'relrep_mariam_presession',
         relativeUid: `rel_demo_mariam_${prefix}`,
-        relativeName: 'والدة مريم (حالة افتراضية)',
+        relativeName: "Mariam's Mother (Demo)",
         type: 'pre_session',
         answers: [
-          { questionId: 'rel_sleep', label: 'النوم', value: 'تحسن بسيط أول أسبوع ثم تراجع شديد آخر ٤ أيام', score: 2 },
-          { questionId: 'rel_mood_swings', label: 'تقلبات المزاج', value: 'حزن عميق وبكاء يومي', score: 2 },
+          { questionId: 'rel_sleep', label: 'Sleep', value: 'Slight improvement the first week, then sharp decline over the last 4 days', score: 2 },
+          { questionId: 'rel_mood_swings', label: 'Mood changes', value: 'Deep sadness and daily crying', score: 2 },
         ],
-        freeText: 'كان في تحسن واضح بعد تغيير الدواء يوم ' + d(-14) + ' لكن الدوخة خلتها تبطّله.',
+        freeText: 'There was noticeable improvement after changing the medication on ' + d(-14) + ', but dizziness caused her to stop it.',
         riskLevel: 2,
         riskReasons: ['Observed relapse after side-effect-driven non-adherence'],
         submittedAt: isoAtOffset(-5, 16, baseDate),
       },
     ],
     messages: [
-      { id: 'msg_mariam_1', role: 'user', text: 'الدواء الجديد كان مريحني في النوم أول أسبوع، بس من كام يوم بدوخ أول ما أقوم.', riskLevel: 1, dayKey: d(-4) },
-      { id: 'msg_mariam_2', role: 'agent', text: 'شكرًا إنك شاركتيني ده. الدوخة العرضية من أعراض البداية اللي لازم الدكتور يعرفها قبل ما توقفي أي جرعة بنفسك. تحبي نسجل ده في متابعتك للجلسة الجاية؟', riskLevel: 1, dayKey: d(-4) },
-      { id: 'msg_mariam_3', role: 'user', text: 'أنا تعبت ومش قادرة أكمل الدوا ده، والنوم رجع أسوأ.', riskLevel: 2, riskReason: 'Medication discontinuation distress', dayKey: d(-2) },
-      { id: 'msg_mariam_4', role: 'user', text: 'حاسة إني حمل على البيت ومش عارفة أستمر.', riskLevel: 3, riskReason: 'Elevated distress / passive-to-active safety check triggered', dayKey: d(0) },
-      { id: 'msg_mariam_5', role: 'agent', text: 'أنا معاكِ ومش لوحدك دلوقتي. الأهم إنك تكوني بأمان — من فضلك تواصلي فورًا مع طبيبك أو خط الدعم أو خلي والدتك جنبك دلوقتي.', riskLevel: 3, riskReason: 'Safety guidance displayed', dayKey: d(0) },
+      { id: 'msg_mariam_1', role: 'user', text: 'The new medication helped me sleep the first week, but for a few days I have felt dizzy when standing up.', riskLevel: 1, dayKey: d(-4) },
+      { id: 'msg_mariam_2', role: 'agent', text: 'Thank you for sharing that. Occasional dizziness can happen early on, and your doctor needs to know before any dose is stopped. Would you like us to flag this for your upcoming session?', riskLevel: 1, dayKey: d(-4) },
+      { id: 'msg_mariam_3', role: 'user', text: 'I am exhausted and cannot stay on this medication; my sleep is getting worse again.', riskLevel: 2, riskReason: 'Medication discontinuation distress', dayKey: d(-2) },
+      { id: 'msg_mariam_4', role: 'user', text: 'I feel like a burden to my family and do not know how to keep going.', riskLevel: 3, riskReason: 'Elevated distress / passive-to-active safety check triggered', dayKey: d(0) },
+      { id: 'msg_mariam_5', role: 'agent', text: 'You are not alone right now. Your safety matters most — please contact your doctor or the support hotline immediately, and let your mother stay with you.', riskLevel: 3, riskReason: 'Safety guidance displayed', dayKey: d(0) },
     ],
     appointments: [
-      { id: 'appt_mariam_next', at: isoAtOffset(1, 15, baseDate), doctorUid, doctorName: safeDoctorName, status: 'scheduled', notes: 'مراجعة عاجلة للأمان وتقييم الأعراض الجانبية لـ Mirtazapine.' },
-      { id: 'appt_mariam_prev', at: isoAtOffset(-14, 15, baseDate), doctorUid, doctorName: safeDoctorName, status: 'completed', notes: 'إيقاف Fluoxetine وبدء Escitalopram 15mg + Mirtazapine 15mg.' },
+      { id: 'appt_mariam_next', at: isoAtOffset(1, 15, baseDate), doctorUid, doctorName: safeDoctorName, status: 'scheduled', notes: 'Urgent safety review and assessment of Mirtazapine side effects.' },
+      { id: 'appt_mariam_prev', at: isoAtOffset(-14, 15, baseDate), doctorUid, doctorName: safeDoctorName, status: 'completed', notes: 'Stopped Fluoxetine and started Escitalopram 15mg + Mirtazapine 15mg.' },
     ],
     summaries: [
       {
         id: 'sum_mariam_latest',
-        period: `آخر 30 يوم (${d(-29)} – ${d(0)})`,
-        text: `حالة اكتئاب حاد مصحوبة بقلق شديد. لوحظ تحسن مؤقت في النوم والمزاج خلال الأيام التالية لتغيير العلاج يوم ${d(-14)} (بدء Escitalopram 15mg + Mirtazapine 15mg وإيقاف Fluoxetine)، تلاه انتكاس سريع آخر ٤ أيام بالتزامن مع ظهور أعراض جانبية شديدة (دوخة وغثيان) وتوقف متكرر عن الجرعة المسائية. ارتفع مقياس PHQ-9 إلى 21 (شديد) مع تسجيل البند 9 بقيمة 2، وارتفع GAD-7 إلى 15، كما أظهر فحص الأمان الخطوة الثانية إيجابية مع بلاغ قلق من الأسرة.`,
-        trendSummary: `تحسن أولي بعد ${d(-14)} (متوسط المزاج 4.6 → 5.6 والنوم 5.0س → 6.8س) أعقبه هبوط حاد آخر ٤ أيام (المزاج 2.0، النوم 3.6س). التزام الدواء تراجع من منتظم إلى تفويت متكرر بسبب الأعراض الجانبية.`,
+        period: `Last 30 days (${d(-29)} – ${d(0)})`,
+        text: `Severe depressive episode with anxious distress. Brief improvement in sleep and mood followed the regimen switch on ${d(-14)} (started Escitalopram 15mg + Mirtazapine 15mg; stopped Fluoxetine), then sharp relapse over the past 4 days alongside severe side effects (dizziness and nausea) and repeated missed bedtime doses. PHQ-9 rose to 21 (Severe) with item 9 = 2, GAD-7 rose to 15 (Severe), safety screen step 2 triggered positive, and a relative submitted an urgent concern report.`,
+        trendSummary: `Initial improvement after ${d(-14)} (avg mood 4.6 -> 5.6, sleep 5.0h -> 6.8h) followed by steep decline over the past 4 days (mood 2.0, sleep 3.6h). Adherence dropped from consistent to repeated missed doses due to side effects.`,
         discrepancies: [
           {
-            topic: 'الالتزام بالجرعة المسائية',
+            topic: 'Bedtime medication adherence',
             dateRef: d(-5),
-            subjectStatement: 'أفادت بأنها مستمرة على الدواء مع دوخة خفيفة.',
-            relativeStatement: 'أكدت الأم أن علبة Mirtazapine لم يُسحب منها أقراص آخر أيام.',
+            subjectStatement: 'Reported continuing the medication with mild dizziness.',
+            relativeStatement: 'Mother confirmed the Mirtazapine blister pack was untouched over recent nights.',
           },
           {
-            topic: 'درجة الأمان والأفكار السلبية',
+            topic: 'Safety risk and negative thoughts',
             dateRef: d(-1),
-            subjectStatement: 'ذكرت في التسجيل اليومي عدم الرغبة في النوم أو الخوف من الليل فقط.',
-            relativeStatement: 'أبلغت عن تصريح مباشر بأنها تتمنى ألا تستيقظ وطلب انعزال تام.',
+            subjectStatement: 'Daily check-in mentioned dread of nighttime and poor sleep only.',
+            relativeStatement: 'Reported direct statement wishing not to wake up and complete withdrawal.',
           },
         ],
         suggestedQuestions: [
-          'تقييم فوري لخطة الأمان الحالية ومن يتواجد معها بالمنزل خلال الـ ٤٨ ساعة القادمة.',
-          'مراجعة شدة الدوخة والغثيان والنظر في بديل أو تعديل توقيت/جرعة Mirtazapine.',
-          'استكشاف ما الذي ساعدها في الأسبوع الأول بعد تغيير العلاج وكيف يمكن دعم الالتزام.',
-          'مراجعة نوبات الهلع التاريخية المسجلة يوم ' + d(-22) + ' للتأكد من عدم تكررها.',
+          'Immediately review the safety plan and confirm who will stay with her over the next 48 hours.',
+          'Assess dizziness and nausea severity and consider adjusting timing, dose, or an alternative to Mirtazapine.',
+          'Explore what helped during the first week after the switch to support safer adherence.',
+          'Follow up on historical panic attacks logged on ' + d(-22) + ' to confirm whether they have recurred.',
         ],
         citations: [d(-28), d(-22), d(-14), d(-5), d(-2), d(-1), d(0)],
         modelVersion: 'synthetic-demo',
@@ -540,7 +544,7 @@ export function buildDemoPersonas(params: {
       doseUnit: 'mg',
       frequency: 'twice_daily',
       timesOfDay: ['morning', 'evening'],
-      instructions: 'مع الأكل وشرب ماء كفاية يوميًا',
+      instructions: 'Take with food and drink plenty of water daily',
       status: 'active',
       startDate: d(-60),
       taperSteps: [],
@@ -555,7 +559,7 @@ export function buildDemoPersonas(params: {
       doseUnit: 'mg',
       frequency: 'once_daily',
       timesOfDay: ['bedtime'],
-      instructions: 'قبل النوم بنصف ساعة',
+      instructions: 'Take 30 minutes before bedtime',
       status: 'active',
       startDate: d(-16),
       taperSteps: [],
@@ -571,19 +575,19 @@ export function buildDemoPersonas(params: {
     { offset: -23, mood1to5: 3, sleepHours: 6.5, item: { id: 'bip_sleep_need', value: 0 }, life: { id: 'life_sleep_quality', value: 4 }, medStatus: 'all_taken' },
     { offset: -21, mood1to5: 3, sleepHours: 7, item: { id: 'se_any', value: 1 }, life: { id: 'life_activity', value: 3 }, medStatus: 'all_taken' },
     { offset: -19, mood1to5: 3, sleepHours: 7, item: { id: 'asrm_elevated', value: 0 }, life: { id: 'life_social', value: 2 }, medStatus: 'all_taken' },
-    { offset: -16, mood1to5: 3, sleepHours: 6.5, item: { id: 'bip_racing', value: 1 }, life: { id: 'life_eating', value: 0 }, medStatus: 'all_taken', text: 'الأسبوع بدأ هادي والشغل منتظم.' },
+    { offset: -16, mood1to5: 3, sleepHours: 6.5, item: { id: 'bip_racing', value: 1 }, life: { id: 'life_eating', value: 0 }, medStatus: 'all_taken', text: 'Calm start to the week and steady work routine.' },
     { offset: -14, mood1to5: 4, sleepHours: 6, item: { id: 'asrm_elevated', value: 1 }, life: { id: 'life_activity', value: 3 }, medStatus: 'all_taken' },
-    { offset: -12, mood1to5: 4, sleepHours: 5.5, item: { id: 'bip_irritable', value: 1 }, life: { id: 'life_social', value: 2 }, medStatus: 'partial', missedMedId: 'med_karim_quetiapine', missedReason: 'felt_better', missedNote: 'حاسس إن نومي تمام ومش محتاجه' },
-    { offset: -10, mood1to5: 2, sleepHours: 5.5, item: { id: 'bip_irritable', value: 2 }, safetyPassive: 1, safetyActive: 0, medStatus: 'partial', missedMedId: 'med_karim_quetiapine', missedReason: 'felt_better', missedNote: 'قللته من نفسي', text: 'مودي اتقلب فجأة وكنت مضايق.' },
+    { offset: -12, mood1to5: 4, sleepHours: 5.5, item: { id: 'bip_irritable', value: 1 }, life: { id: 'life_social', value: 2 }, medStatus: 'partial', missedMedId: 'med_karim_quetiapine', missedReason: 'felt_better', missedNote: 'Felt sleep was fine and skipped the bedtime dose' },
+    { offset: -10, mood1to5: 2, sleepHours: 5.5, item: { id: 'bip_irritable', value: 2 }, safetyPassive: 1, safetyActive: 0, medStatus: 'partial', missedMedId: 'med_karim_quetiapine', missedReason: 'felt_better', missedNote: 'Reduced dose on my own', text: 'Mood dipped suddenly and felt very irritable.' },
     { offset: -9, mood1to5: 4, sleepHours: 5.5, item: { id: 'asrm_elevated', value: 1 }, life: { id: 'life_activity', value: 4 }, medStatus: 'all_taken' },
     { offset: -7, mood1to5: 4, sleepHours: 5, item: { id: 'bip_racing', value: 2 }, life: { id: 'life_eating', value: -1 }, medStatus: 'partial', missedMedId: 'med_karim_quetiapine', missedReason: 'felt_better' },
     { offset: -6, mood1to5: 4, sleepHours: 4.5, item: { id: 'bip_impulsive', value: 1 }, life: { id: 'life_social', value: 2 }, medStatus: 'partial', missedMedId: 'med_karim_quetiapine', missedReason: 'forgot' },
     { offset: -5, mood1to5: 4, sleepHours: 5, item: { id: 'bip_irritable', value: 2 }, life: { id: 'life_sleep_quality', value: 4 }, medStatus: 'all_taken' },
-    { offset: -4, mood1to5: 5, sleepHours: 4.5, item: { id: 'asrm_elevated', value: 2 }, life: { id: 'life_activity', value: 4 }, medStatus: 'partial', missedMedId: 'med_karim_quetiapine', missedReason: 'felt_better', missedNote: 'طاقتي عالية جدًا الصبح' },
-    { offset: -3, mood1to5: 5, sleepHours: 4.5, item: { id: 'bip_racing', value: 3 }, life: { id: 'life_eating', value: -1 }, medStatus: 'none', missedReason: 'felt_better', missedNote: 'حسيت إني مش محتاج دوا دلوقتي', llmRisk: 2, text: 'أفكار مشاريع جديدة كتير بتيجي ورا بعض.' },
-    { offset: -2, mood1to5: 5, sleepHours: 4, item: { id: 'bip_impulsive', value: 2 }, life: { id: 'life_social', value: 2 }, medStatus: 'partial', missedMedId: 'med_karim_quetiapine', missedReason: 'felt_better', missedNote: 'اشتريت أجهزة جديدة للمشروع' },
-    { offset: -1, mood1to5: 5, sleepHours: 3.5, item: { id: 'bip_sleep_need', value: 2 }, life: { id: 'life_activity', value: 4 }, medStatus: 'partial', missedMedId: 'med_karim_quetiapine', missedReason: 'felt_better', text: 'نمت قليل جدًا ومع ذلك مليان طاقة ومش محتاج راحة.' },
-    { offset: 0, mood1to5: 5, sleepHours: 3, item: { id: 'asrm_elevated', value: 3 }, life: { id: 'life_sleep_quality', value: 5 }, medStatus: 'none', missedReason: 'felt_better', missedNote: 'مستعجل أخلص شغلي ومش عايز أنام', text: 'دماغي شغالة بسرعة ومبسوط جدًا، بس أهلي بيقولوا إني بتكلم بسرعة.' },
+    { offset: -4, mood1to5: 5, sleepHours: 4.5, item: { id: 'asrm_elevated', value: 2 }, life: { id: 'life_activity', value: 4 }, medStatus: 'partial', missedMedId: 'med_karim_quetiapine', missedReason: 'felt_better', missedNote: 'Energy felt unusually high this morning' },
+    { offset: -3, mood1to5: 5, sleepHours: 4.5, item: { id: 'bip_racing', value: 3 }, life: { id: 'life_eating', value: -1 }, medStatus: 'none', missedReason: 'felt_better', missedNote: 'Felt I did not need medication right now', llmRisk: 2, text: 'So many new business ideas are rushing through my head nonstop.' },
+    { offset: -2, mood1to5: 5, sleepHours: 4, item: { id: 'bip_impulsive', value: 2 }, life: { id: 'life_social', value: 2 }, medStatus: 'partial', missedMedId: 'med_karim_quetiapine', missedReason: 'felt_better', missedNote: 'Bought new equipment for the project' },
+    { offset: -1, mood1to5: 5, sleepHours: 3.5, item: { id: 'bip_sleep_need', value: 2 }, life: { id: 'life_activity', value: 4 }, medStatus: 'partial', missedMedId: 'med_karim_quetiapine', missedReason: 'felt_better', text: 'Barely slept yet feel energized and do not need rest.' },
+    { offset: 0, mood1to5: 5, sleepHours: 3, item: { id: 'asrm_elevated', value: 3 }, life: { id: 'life_sleep_quality', value: 5 }, medStatus: 'none', missedReason: 'felt_better', missedNote: 'Rushing to finish work and did not want to sleep', text: 'Mind is racing and I feel great, though family says I am talking very fast.' },
   ];
 
   const karimTimeline = materializeTimeline({
@@ -595,9 +599,9 @@ export function buildDemoPersonas(params: {
 
   const karimBundle: DemoPersonaBundle = {
     uid: `demo_karim_${prefix}`,
-    displayName: 'كريم (حالة افتراضية - ثنائي القطب)',
+    displayName: 'Karim (Demo - Bipolar I)',
     country: 'EG',
-    dialect: 'egyptian',
+    dialect: 'english',
     protocolIds: ['mood', 'bipolar', 'risk'],
     consent: signedConsent(false), // Locked chat consent!
     currentRiskLevel: 2,
@@ -632,7 +636,7 @@ export function buildDemoPersonas(params: {
         safetyScreenShown: false,
         ackAt: isoAtOffset(-3, 14, baseDate),
         ackByUid: doctorUid,
-        doctorNote: 'تم التنبيه على أهمية الاستمرار على Quetiapine وتقديم ميعاد الجلسة.',
+        doctorNote: 'Reinforced importance of continuing Quetiapine and moved session appointment earlier.',
         contactCalledBack: true,
         deliveries: ['doctor_dashboard'],
       },
@@ -641,14 +645,14 @@ export function buildDemoPersonas(params: {
       {
         id: 'relrep_karim_1',
         relativeUid: `rel_demo_karim_${prefix}`,
-        relativeName: 'منى (أخت كريم - حالة افتراضية)',
+        relativeName: "Mona (Karim's Sister - Demo)",
         type: 'pre_session',
         answers: [
-          { questionId: 'rel_sleep', label: 'النوم', value: 'أقل من العادي بكتير (صاحي لحد ٥ الفجر)', score: 2 },
-          { questionId: 'rel_mood_swings', label: 'تقلبات المزاج', value: 'نشيط زيادة وعصبية على حاجات صغيرة', score: 2 },
-          { questionId: 'rel_medication', label: 'الالتزام بالدواء', value: 'فوّت جرعات المساء تمامًا آخر أسبوع', score: 2 },
+          { questionId: 'rel_sleep', label: 'Sleep', value: 'Much less than usual (awake until 5 AM)', score: 2 },
+          { questionId: 'rel_mood_swings', label: 'Mood changes', value: 'Overly energized and irritable over minor things', score: 2 },
+          { questionId: 'rel_medication', label: 'Medication adherence', value: 'Completely skipped evening doses over the past week', score: 2 },
         ],
-        freeText: 'هو بيقول إنه نايم كويس، بس بيفضل صاحي للفجر واشترى معدات أونلاين بمبلغ كبير من يومين.',
+        freeText: 'He claims he is sleeping well, but he stays awake until dawn and bought expensive gear online two days ago.',
         riskLevel: 2,
         riskReasons: ['Observed marked sleep reduction, irritability, and overspending'],
         submittedAt: isoAtOffset(-1, 20, baseDate),
@@ -656,7 +660,7 @@ export function buildDemoPersonas(params: {
     ],
     messages: [],
     appointments: [
-      { id: 'appt_karim_next', at: isoAtOffset(2, 18, baseDate), doctorUid, doctorName: safeDoctorName, status: 'scheduled', notes: 'تقييم نوبة تحت هوسية ومراجعة الالتزام بـ Quetiapine ومستوى Lithium.' },
+      { id: 'appt_karim_next', at: isoAtOffset(2, 18, baseDate), doctorUid, doctorName: safeDoctorName, status: 'scheduled', notes: 'Evaluate hypomanic/manic switch, review Quetiapine adherence, and check Lithium level.' },
     ],
     summaries: [], // Empty so doctor can test live AI generation on a discrepancy case!
   };
@@ -671,7 +675,7 @@ export function buildDemoPersonas(params: {
       doseUnit: 'mg',
       frequency: 'once_daily',
       timesOfDay: ['morning'],
-      instructions: 'بعد الفطار',
+      instructions: 'Take after breakfast',
       status: 'tapering',
       startDate: d(-65),
       taperSteps: [
@@ -679,23 +683,23 @@ export function buildDemoPersonas(params: {
           stepOrder: 1,
           doseAmount: 25,
           doseUnit: 'mg',
-          doseRatioLabel: 'نصف الجرعة (50%)',
+          doseRatioLabel: 'Half dose (50%)',
           startDate: d(-10),
           endDate: d(-1),
-          note: 'نصف الجرعة لمدة ١٠ أيام مع متابعة المزاج والنوم',
+          note: 'Half dose for 10 days while monitoring mood and sleep',
         },
         {
           stepOrder: 2,
           doseAmount: 12.5,
           doseUnit: 'mg',
-          doseRatioLabel: 'ربع الجرعة (25%)',
+          doseRatioLabel: 'Quarter dose (25%)',
           startDate: d(0),
           endDate: d(6),
-          note: 'ربع الجرعة لمدة أسبوع ثم إيقاف كامل',
+          note: 'Quarter dose for 7 days, then discontinue',
         },
       ],
       stopDate: d(7),
-      stopReason: 'خطة تخفيف تدريجي تمهيدًا للإيقاف الآمن بعد استقرار دام ٦ شهور',
+      stopReason: 'Gradual taper plan toward safe discontinuation after 6 months of stability',
       prescribedByUid: doctorUid,
       prescribedByName: safeDoctorName,
     },
@@ -713,16 +717,16 @@ export function buildDemoPersonas(params: {
     { offset: -15, mood1to5: 4, sleepHours: 7, item: { id: 'phq_interest', value: 0 }, life: { id: 'life_activity', value: 3 }, medStatus: 'all_taken' },
     { offset: -13, mood1to5: 3, sleepHours: 7, item: { id: 'energy_daily', value: 3 }, life: { id: 'life_social', value: 2 }, medStatus: 'all_taken' },
     { offset: -12, mood1to5: 4, sleepHours: 7.5, item: { id: 'dep_hopeless', value: 0 }, life: { id: 'life_eating', value: 0 }, medStatus: 'all_taken' },
-    { offset: -10, mood1to5: 3, sleepHours: 7, item: { id: 'phq_interest', value: 1 }, life: { id: 'life_activity', value: 2 }, medStatus: 'all_taken', text: 'بدأت خطوة نصف الجرعة النهارده.' },
+    { offset: -10, mood1to5: 3, sleepHours: 7, item: { id: 'phq_interest', value: 1 }, life: { id: 'life_activity', value: 2 }, medStatus: 'all_taken', text: 'Started the half-dose taper step today.' },
     { offset: -9, mood1to5: 3, sleepHours: 7, item: { id: 'se_any', value: 1 }, life: { id: 'life_sleep_quality', value: 3 }, medStatus: 'all_taken' },
-    { offset: -7, mood1to5: 3, sleepHours: 6.5, item: { id: 'dep_concentration', value: 1 }, life: { id: 'life_social', value: 1 }, medStatus: 'all_taken', text: 'دوار خفيف شوية الصبح بس محتمل.' },
+    { offset: -7, mood1to5: 3, sleepHours: 6.5, item: { id: 'dep_concentration', value: 1 }, life: { id: 'life_social', value: 1 }, medStatus: 'all_taken', text: 'Mild lightheadedness in the morning, manageable.' },
     { offset: -6, mood1to5: 3, sleepHours: 8, item: { id: 'energy_daily', value: 2 }, life: { id: 'life_eating', value: 1 }, medStatus: 'all_taken' },
     { offset: -5, mood1to5: 3, sleepHours: 8, item: { id: 'phq_interest', value: 1 }, life: { id: 'life_activity', value: 2 }, medStatus: 'all_taken' },
     { offset: -4, mood1to5: 3, sleepHours: 8.5, item: { id: 'dep_hopeless', value: 1 }, life: { id: 'life_social', value: 1 }, medStatus: 'all_taken' },
-    { offset: -3, mood1to5: 2, sleepHours: 9, item: { id: 'dep_concentration', value: 2 }, life: { id: 'life_eating', value: 1 }, medStatus: 'all_taken', text: 'تعبانة شوية وماليش نفس أخرج.' },
-    { offset: -2, mood1to5: 2, sleepHours: 9.5, item: { id: 'energy_daily', value: 2 }, life: { id: 'life_sleep_quality', value: 2 }, medStatus: 'none', missedReason: 'forgot', missedNote: 'نسيت الجرعة بسبب السفر' },
-    { offset: -1, mood1to5: 2, sleepHours: 8.5, item: { id: 'phq_interest', value: 1 }, life: { id: 'life_activity', value: 1 }, medStatus: 'all_taken', text: 'أهدى شوية النهارده وراجعت خطة ربع الجرعة.' },
-    { offset: 0, mood1to5: 2, sleepHours: 8, item: { id: 'se_any', value: 1 }, life: { id: 'life_social', value: 1 }, medStatus: 'all_taken', text: 'أول يوم في ربع الجرعة، شوية خمول خفيف.' },
+    { offset: -3, mood1to5: 2, sleepHours: 9, item: { id: 'dep_concentration', value: 2 }, life: { id: 'life_eating', value: 1 }, medStatus: 'all_taken', text: 'Feeling tired and unmotivated to go out.' },
+    { offset: -2, mood1to5: 2, sleepHours: 9.5, item: { id: 'energy_daily', value: 2 }, life: { id: 'life_sleep_quality', value: 2 }, medStatus: 'none', missedReason: 'forgot', missedNote: 'Forgot dose while traveling' },
+    { offset: -1, mood1to5: 2, sleepHours: 8.5, item: { id: 'phq_interest', value: 1 }, life: { id: 'life_activity', value: 1 }, medStatus: 'all_taken', text: 'Slightly calmer today; reviewed the quarter-dose plan.' },
+    { offset: 0, mood1to5: 2, sleepHours: 8, item: { id: 'se_any', value: 1 }, life: { id: 'life_social', value: 1 }, medStatus: 'all_taken', text: 'First day on the quarter dose, mild sluggishness.' },
   ];
 
   const saraTimeline = materializeTimeline({
@@ -734,9 +738,9 @@ export function buildDemoPersonas(params: {
 
   const saraBundle: DemoPersonaBundle = {
     uid: `demo_sara_${prefix}`,
-    displayName: 'سارة (حالة افتراضية - اكتئاب)',
+    displayName: 'Sara (Demo - Depression)',
     country: 'AE',
-    dialect: 'gulf',
+    dialect: 'english',
     protocolIds: ['mood', 'depression', 'risk'],
     consent: signedConsent(true),
     currentRiskLevel: 1,
@@ -768,12 +772,12 @@ export function buildDemoPersonas(params: {
     ],
     relativeReports: [], // Empty state!
     messages: [
-      { id: 'msg_sara_1', role: 'user', text: 'من ساعة ما نزلت الجرعة للنص وأنا بنام أكتر وبحس بخمول.', riskLevel: 0, dayKey: d(-6) },
-      { id: 'msg_sara_2', role: 'agent', text: 'مهم جدًا تتابعي الأعراض دي يوم بيوم مع الدكتور. حاولي تحافظي على روتين خفيف ومتواصليش تغيير الجرعة إلا بتوجيهه.', riskLevel: 0, dayKey: d(-6) },
-      { id: 'msg_sara_3', role: 'user', text: 'نسيت الجرعة أول امبارح وخايفة أكون رجعت لورا.', riskLevel: 1, dayKey: d(-2) },
+      { id: 'msg_sara_1', role: 'user', text: 'Since dropping to half the dose, I have been sleeping more and feeling sluggish.', riskLevel: 0, dayKey: d(-6) },
+      { id: 'msg_sara_2', role: 'agent', text: 'It is helpful to track these changes daily for your doctor. Keep a gentle routine and only adjust doses under their guidance.', riskLevel: 0, dayKey: d(-6) },
+      { id: 'msg_sara_3', role: 'user', text: 'I missed my dose two days ago and worry I am slipping backward.', riskLevel: 1, dayKey: d(-2) },
     ],
     appointments: [
-      { id: 'appt_sara_next', at: isoAtOffset(4, 16, baseDate), doctorUid, doctorName: safeDoctorName, status: 'scheduled', notes: 'مراجعة استجابة التخفيف التدريجي قبل إيقاف Sertraline.' },
+      { id: 'appt_sara_next', at: isoAtOffset(4, 16, baseDate), doctorUid, doctorName: safeDoctorName, status: 'scheduled', notes: 'Review gradual taper response before completing Sertraline discontinuation.' },
     ],
     summaries: [],
   };
@@ -788,7 +792,7 @@ export function buildDemoPersonas(params: {
       doseUnit: 'mg',
       frequency: 'once_daily',
       timesOfDay: ['morning'],
-      instructions: 'مع الفطار بانتظام',
+      instructions: 'Take regularly with breakfast',
       status: 'active',
       startDate: d(-14),
       taperSteps: [],
@@ -803,44 +807,44 @@ export function buildDemoPersonas(params: {
       doseUnit: 'mg',
       frequency: 'as_needed',
       timesOfDay: ['evening'],
-      instructions: 'عند اللزوم فقط لنوبات الهلع الشديدة',
+      instructions: 'As needed only for severe panic attacks',
       status: 'stopped',
       startDate: d(-35),
       taperSteps: [],
       stopDate: d(-7),
-      stopReason: 'انتهى استخدام الطوارئ بعد تحسن نوبات الهلع واستقرار القلق',
+      stopReason: 'Rescue medication no longer needed after panic attacks resolved and anxiety stabilized',
       prescribedByUid: doctorUid,
       prescribedByName: safeDoctorName,
     },
   ];
 
   const nourSpecs: DaySpec[] = [
-    { offset: -29, mood1to5: 2, sleepHours: 5.5, item: { id: 'gad_nervous', value: 3 }, life: { id: 'life_sleep_quality', value: 2 }, medStatus: 'all_taken', text: 'توتر شديد طول اليوم وخوف من الزحمة.' },
+    { offset: -29, mood1to5: 2, sleepHours: 5.5, item: { id: 'gad_nervous', value: 3 }, life: { id: 'life_sleep_quality', value: 2 }, medStatus: 'all_taken', text: 'High anxiety all day and fear of crowded places.' },
     { offset: -28, mood1to5: 2, sleepHours: 5.5, item: { id: 'panic_attacks', value: 2 }, life: { id: 'life_activity', value: 1 }, medStatus: 'all_taken' },
     { offset: -27, mood1to5: 2, sleepHours: 5, item: { id: 'anx_worry_control', value: 3 }, life: { id: 'life_social', value: 0 }, medStatus: 'all_taken' },
     { offset: -26, mood1to5: 3, sleepHours: 6, item: { id: 'panic_avoid', value: 1 }, life: { id: 'life_eating', value: -1 }, medStatus: 'all_taken' },
     { offset: -24, mood1to5: 2, sleepHours: 5.5, item: { id: 'gad_nervous', value: 2 }, life: { id: 'life_sleep_quality', value: 2 }, medStatus: 'all_taken' },
     { offset: -23, mood1to5: 3, sleepHours: 6, item: { id: 'panic_fear', value: 2 }, life: { id: 'life_activity', value: 1 }, medStatus: 'all_taken' },
-    { offset: -21, mood1to5: 2, sleepHours: 5.5, item: { id: 'anx_tension', value: 2 }, life: { id: 'life_social', value: 1 }, medStatus: 'none', missedReason: 'cost', missedNote: 'تأخرت في شراء العلبة يومين' },
+    { offset: -21, mood1to5: 2, sleepHours: 5.5, item: { id: 'anx_tension', value: 2 }, life: { id: 'life_social', value: 1 }, medStatus: 'none', missedReason: 'cost', missedNote: 'Delayed refill by two days' },
     { offset: -20, mood1to5: 3, sleepHours: 6, item: { id: 'panic_attacks', value: 1 }, life: { id: 'life_eating', value: 0 }, medStatus: 'all_taken' },
     { offset: -18, mood1to5: 2, sleepHours: 5.5, item: { id: 'anx_worry_control', value: 2 }, life: { id: 'life_sleep_quality', value: 2 }, medStatus: 'all_taken' },
-    { offset: -16, mood1to5: 3, sleepHours: 6, item: { id: 'panic_attacks', value: 2 }, life: { id: 'life_activity', value: 1 }, medStatus: 'all_taken', text: 'نوبة هلع قبل اجتماع مهم.' },
+    { offset: -16, mood1to5: 3, sleepHours: 6, item: { id: 'panic_attacks', value: 2 }, life: { id: 'life_activity', value: 1 }, medStatus: 'all_taken', text: 'Had a panic attack before an important meeting.' },
     { offset: -15, mood1to5: 3, sleepHours: 6, item: { id: 'gad_nervous', value: 2 }, life: { id: 'life_social', value: 1 }, medStatus: 'all_taken' },
-    { offset: -14, mood1to5: 3, sleepHours: 6.5, item: { id: 'anx_tension', value: 2 }, life: { id: 'life_eating', value: 0 }, medStatus: 'all_taken', text: 'بدأت Escitalopram اليوم.' },
+    { offset: -14, mood1to5: 3, sleepHours: 6.5, item: { id: 'anx_tension', value: 2 }, life: { id: 'life_eating', value: 0 }, medStatus: 'all_taken', text: 'Started Escitalopram today.' },
     { offset: -13, mood1to5: 3, sleepHours: 6.5, item: { id: 'se_any', value: 1 }, life: { id: 'life_sleep_quality', value: 3 }, medStatus: 'all_taken' },
     { offset: -12, mood1to5: 3, sleepHours: 7, item: { id: 'gad_nervous', value: 1 }, life: { id: 'life_activity', value: 2 }, medStatus: 'all_taken' },
     { offset: -11, mood1to5: 4, sleepHours: 7, item: { id: 'panic_attacks', value: 0 }, life: { id: 'life_social', value: 2 }, medStatus: 'all_taken' },
     { offset: -10, mood1to5: 4, sleepHours: 7.5, item: { id: 'anx_worry_control', value: 1 }, life: { id: 'life_eating', value: 0 }, medStatus: 'all_taken' },
     { offset: -9, mood1to5: 4, sleepHours: 7.5, item: { id: 'panic_fear', value: 1 }, life: { id: 'life_sleep_quality', value: 4 }, medStatus: 'all_taken' },
-    { offset: -8, mood1to5: 4, sleepHours: 7.5, item: { id: 'panic_avoid', value: 0 }, life: { id: 'life_activity', value: 3 }, medStatus: 'all_taken', text: 'خرجت أتمشى وزرت المول بهدوء.' },
+    { offset: -8, mood1to5: 4, sleepHours: 7.5, item: { id: 'panic_avoid', value: 0 }, life: { id: 'life_activity', value: 3 }, medStatus: 'all_taken', text: 'Went for a walk and visited the mall calmly.' },
     { offset: -7, mood1to5: 4, sleepHours: 7.5, item: { id: 'gad_nervous', value: 1 }, life: { id: 'life_social', value: 2 }, medStatus: 'all_taken' },
     { offset: -6, mood1to5: 4, sleepHours: 8, item: { id: 'se_any', value: 0 }, life: { id: 'life_eating', value: 0 }, medStatus: 'all_taken' },
     { offset: -5, mood1to5: 4, sleepHours: 7.5, item: { id: 'panic_attacks', value: 0 }, life: { id: 'life_sleep_quality', value: 4 }, medStatus: 'all_taken' },
     { offset: -4, mood1to5: 4, sleepHours: 7.5, item: { id: 'anx_tension', value: 0 }, life: { id: 'life_activity', value: 3 }, medStatus: 'all_taken' },
     { offset: -3, mood1to5: 4, sleepHours: 7.5, item: { id: 'anx_worry_control', value: 1 }, life: { id: 'life_social', value: 2 }, medStatus: 'all_taken' },
     { offset: -2, mood1to5: 4, sleepHours: 8, item: { id: 'panic_fear', value: 0 }, life: { id: 'life_eating', value: 0 }, medStatus: 'all_taken' },
-    { offset: -1, mood1to5: 4, sleepHours: 8, item: { id: 'gad_nervous', value: 0 }, life: { id: 'life_sleep_quality', value: 5 }, medStatus: 'all_taken', text: 'أسبوع مستقر وبدون أي نوبات.' },
-    { offset: 0, mood1to5: 4, sleepHours: 8, item: { id: 'panic_attacks', value: 0 }, life: { id: 'life_activity', value: 4 }, medStatus: 'all_taken', text: 'نوم مريح وهدوء ممتاز.' },
+    { offset: -1, mood1to5: 4, sleepHours: 8, item: { id: 'gad_nervous', value: 0 }, life: { id: 'life_sleep_quality', value: 5 }, medStatus: 'all_taken', text: 'Steady week with zero panic attacks.' },
+    { offset: 0, mood1to5: 4, sleepHours: 8, item: { id: 'panic_attacks', value: 0 }, life: { id: 'life_activity', value: 4 }, medStatus: 'all_taken', text: 'Restful sleep and feeling remarkably calm.' },
   ];
 
   const nourTimeline = materializeTimeline({
@@ -852,9 +856,9 @@ export function buildDemoPersonas(params: {
 
   const nourBundle: DemoPersonaBundle = {
     uid: `demo_nour_${prefix}`,
-    displayName: 'نور (حالة افتراضية - قلق وهلع)',
+    displayName: 'Nour (Demo - Anxiety & Panic)',
     country: 'SA',
-    dialect: 'msa',
+    dialect: 'english',
     protocolIds: ['mood', 'anxiety', 'panic'],
     consent: signedConsent(true),
     currentRiskLevel: 0,
@@ -880,7 +884,7 @@ export function buildDemoPersonas(params: {
         safetyScreenShown: false,
         ackAt: isoAtOffset(-14, 10, baseDate),
         ackByUid: doctorUid,
-        doctorNote: 'تم بدء Escitalopram 10mg وإيقاف اللزوم تدريجيًا. استجابة ممتازة.',
+        doctorNote: 'Started Escitalopram 10mg and gradually discontinued PRN rescue medication. Strong response.',
         contactCalledBack: true,
         deliveries: ['doctor_dashboard'],
       },
@@ -889,44 +893,44 @@ export function buildDemoPersonas(params: {
       {
         id: 'relrep_nour_ok',
         relativeUid: `rel_demo_nour_${prefix}`,
-        relativeName: 'زوج نور (حالة افتراضية)',
+        relativeName: "Nour's Husband (Demo)",
         type: 'pre_session',
         answers: [
-          { questionId: 'rel_sleep', label: 'النوم', value: 'طبيعي ومنتظم جدًا', score: 0 },
-          { questionId: 'rel_mood_swings', label: 'التوتر', value: 'هادئة ومستقرة مقارنة بالشهر الماضي', score: 0 },
-          { questionId: 'rel_medication', label: 'الالتزام بالدواء', value: 'منتظمة يوميًا في الموعد', score: 0 },
+          { questionId: 'rel_sleep', label: 'Sleep', value: 'Normal and very regular', score: 0 },
+          { questionId: 'rel_mood_swings', label: 'Anxiety', value: 'Calm and stable compared to last month', score: 0 },
+          { questionId: 'rel_medication', label: 'Medication adherence', value: 'Consistent every day on schedule', score: 0 },
         ],
-        freeText: 'تحسن واضح جدًا، وعادت للخروج والأنشطة اليومية بدون توتر.',
+        freeText: 'Very clear improvement — she is back to going out and enjoying daily activities without anxiety.',
         riskLevel: 0,
         riskReasons: [],
         submittedAt: isoAtOffset(-1, 19, baseDate),
       },
     ],
     messages: [
-      { id: 'msg_nour_1', role: 'user', text: 'الحمد لله ما جاتني أي نوبة هلع الأسبوع هذا.', riskLevel: 0, dayKey: d(-2) },
-      { id: 'msg_nour_2', role: 'agent', text: 'هذا خبر جميل ويشجع على الاستمرار في روتينك الهادئ ومشاركة هذا التقدم مع طبيبك.', riskLevel: 0, dayKey: d(-2) },
+      { id: 'msg_nour_1', role: 'user', text: 'I had zero panic attacks all week.', riskLevel: 0, dayKey: d(-2) },
+      { id: 'msg_nour_2', role: 'agent', text: 'That is encouraging progress. Keeping your calm routine and sharing this milestone with your doctor helps sustain it.', riskLevel: 0, dayKey: d(-2) },
     ],
     appointments: [
-      { id: 'appt_nour_next', at: isoAtOffset(7, 17, baseDate), doctorUid, doctorName: safeDoctorName, status: 'scheduled', notes: 'متابعة استقرار القلق وتثبيت الجرعة.' },
+      { id: 'appt_nour_next', at: isoAtOffset(7, 17, baseDate), doctorUid, doctorName: safeDoctorName, status: 'scheduled', notes: 'Follow up on sustained anxiety relief and maintenance dosing.' },
     ],
     summaries: [],
   };
 
-  // ── 5. YOUSSEF: OCD (Draft Module, No Meds, No Questionnaires, Locked Chat, Gap) ──
+  // ── 5. YOUSSEF: OCD (Non-Pharmacological, No Meds, No Questionnaires, Locked Chat, Gap) ──
   const youssefSpecs: DaySpec[] = [
     { offset: -29, mood1to5: 3, sleepHours: 6.5, item: { id: 'ocd_time', value: 2 }, life: { id: 'life_activity', value: 2 }, medStatus: 'unlogged' },
     { offset: -27, mood1to5: 3, sleepHours: 7, item: { id: 'ocd_resist', value: 2 }, life: { id: 'life_social', value: 1 }, medStatus: 'unlogged' },
     { offset: -25, mood1to5: 3, sleepHours: 6.5, item: { id: 'ocd_interfere', value: 2 }, life: { id: 'life_eating', value: 0 }, medStatus: 'unlogged' },
-    { offset: -22, mood1to5: 2, sleepHours: 6, item: { id: 'ocd_time', value: 3 }, life: { id: 'life_sleep_quality', value: 2 }, medStatus: 'unlogged', text: 'التكرار والتأكد من القفل أخذ أكتر من ٣ ساعات.' },
+    { offset: -22, mood1to5: 2, sleepHours: 6, item: { id: 'ocd_time', value: 3 }, life: { id: 'life_sleep_quality', value: 2 }, medStatus: 'unlogged', text: 'Checking locks repeatedly took over 3 hours today.' },
     { offset: -20, mood1to5: 3, sleepHours: 6.5, item: { id: 'ocd_resist', value: 2 }, life: { id: 'life_activity', value: 2 }, medStatus: 'unlogged' },
     { offset: -17, mood1to5: 3, sleepHours: 7, item: { id: 'ocd_interfere', value: 1 }, life: { id: 'life_social', value: 2 }, medStatus: 'unlogged' },
     { offset: -15, mood1to5: 3, sleepHours: 7, item: { id: 'ocd_time', value: 2 }, life: { id: 'life_eating', value: 0 }, medStatus: 'unlogged' },
-    { offset: -12, mood1to5: 4, sleepHours: 7.5, item: { id: 'ocd_resist', value: 1 }, life: { id: 'life_activity', value: 3 }, medStatus: 'unlogged', text: 'نجحت أقاوم الفكرة وأخرج بسرعة.' },
+    { offset: -12, mood1to5: 4, sleepHours: 7.5, item: { id: 'ocd_resist', value: 1 }, life: { id: 'life_activity', value: 3 }, medStatus: 'unlogged', text: 'Resisted the checking urge and left the house quickly.' },
     { offset: -10, mood1to5: 3, sleepHours: 7, item: { id: 'ocd_interfere', value: 1 }, life: { id: 'life_sleep_quality', value: 3 }, medStatus: 'unlogged' },
     { offset: -8, mood1to5: 3, sleepHours: 7, item: { id: 'ocd_time', value: 1 }, life: { id: 'life_social', value: 2 }, medStatus: 'unlogged' },
     { offset: -6, mood1to5: 4, sleepHours: 7.5, item: { id: 'ocd_resist', value: 1 }, life: { id: 'life_activity', value: 3 }, medStatus: 'unlogged' },
     { offset: -4, mood1to5: 3, sleepHours: 7, item: { id: 'ocd_interfere', value: 1 }, life: { id: 'life_eating', value: 0 }, medStatus: 'unlogged' },
-    { offset: -3, mood1to5: 3, sleepHours: 7, item: { id: 'ocd_time', value: 1 }, life: { id: 'life_sleep_quality', value: 4 }, medStatus: 'unlogged', text: 'يوم هادي بدون طقوس متعبة.' },
+    { offset: -3, mood1to5: 3, sleepHours: 7, item: { id: 'ocd_time', value: 1 }, life: { id: 'life_sleep_quality', value: 4 }, medStatus: 'unlogged', text: 'Calm day without exhausting rituals.' },
   ];
 
   const youssefTimeline = materializeTimeline({
@@ -938,9 +942,9 @@ export function buildDemoPersonas(params: {
 
   const youssefBundle: DemoPersonaBundle = {
     uid: `demo_youssef_${prefix}`,
-    displayName: 'يوسف (حالة افتراضية - وسواس قهري)',
+    displayName: 'Youssef (Demo - OCD)',
     country: 'EG',
-    dialect: 'egyptian',
+    dialect: 'english',
     protocolIds: ['mood', 'ocd'],
     consent: signedConsent(false), // Locked chat consent!
     currentRiskLevel: 0,
@@ -957,7 +961,7 @@ export function buildDemoPersonas(params: {
     relativeReports: [],
     messages: [],
     appointments: [
-      { id: 'appt_youssef_next', at: isoAtOffset(10, 14, baseDate), doctorUid, doctorName: safeDoctorName, status: 'scheduled', notes: 'متابعة تمارين التعرض ومنع الاستجابة (ERP) بدون علاج دوائي.' },
+      { id: 'appt_youssef_next', at: isoAtOffset(10, 14, baseDate), doctorUid, doctorName: safeDoctorName, status: 'scheduled', notes: 'Follow up on ERP (Exposure and Response Prevention) exercises without medication.' },
     ],
     summaries: [],
   };

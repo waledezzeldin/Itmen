@@ -12,13 +12,22 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isCompetitionDemoAccount() {
+      return request.auth.uid in [
+        'L7YwcuQHiwTM3zsHrFZdtkm9zHA2', // Competition Demo Client (+201000000101)
+        'rX5Y2zlncqaATYF30XDsT0lqjeh1', // Competition Demo Doctor (+201000000202)
+        'ZyftlYR1v2QdkXsAvYStffMIBgm2'  // Competition Demo Admin  (+201000000303)
+      ];
+    }
+
     function isVerifiedUser() {
       return isSignedIn() && (
         request.auth.token.email_verified == true ||
         request.auth.token.firebase.sign_in_provider == 'phone' ||
         ('phone_number' in request.auth.token &&
           request.auth.token.phone_number is string &&
-          request.auth.token.phone_number.size() >= 8)
+          request.auth.token.phone_number.size() >= 8) ||
+        isCompetitionDemoAccount()
       );
     }
 
@@ -142,7 +151,7 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'locale', 'dialect', 'country', 'checkinTime', 'reminderEnabled', 'consentVersion', 'isDoctor', 'doctorStatus', 'theme', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'locale', 'dialect', 'country', 'checkinTime', 'reminderEnabled', 'notificationPrefs', 'consentVersion', 'consentSignedAt', 'ageConfirmed18', 'ageConfirmedAt', 'addressForm', 'isDoctor', 'doctorStatus', 'theme', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'locale', 'dialect', 'country', 'checkinTime', 'reminderEnabled', 'notificationPrefs', 'consentVersion', 'consentSignedAt', 'ageConfirmed18', 'ageConfirmedAt', 'addressForm', 'isDoctor', 'doctorStatus', 'accountStatus', 'suspendedReason', 'suspendedAt', 'suspendedBy', 'theme', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         data.locale in ['ar', 'en'] &&
@@ -158,6 +167,10 @@ service cloud.firestore {
         (!('addressForm' in data) || data.addressForm in ['male', 'female', 'unspecified']) &&
         data.isDoctor is bool &&
         data.doctorStatus in ['none', 'pending', 'verified', 'rejected'] &&
+        (!('accountStatus' in data) || data.accountStatus in ['active', 'suspended']) &&
+        (!('suspendedReason' in data) || (data.suspendedReason is string && data.suspendedReason.size() <= 300)) &&
+        (!('suspendedAt' in data) || (data.suspendedAt is string && data.suspendedAt.size() <= 40)) &&
+        (!('suspendedBy' in data) || isValidId(data.suspendedBy)) &&
         data.theme in ['light', 'dark'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -733,17 +746,21 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
-      allow list: if false;
+      allow list: if isAdmin();
       allow create: if isValidId(uid) && isOwner(uid) && isValidUserProfile(incoming()) &&
         incoming().uid == request.auth.uid &&
         ((incoming().isDoctor == false && incoming().doctorStatus == 'none') || isAdmin()) &&
+        (isAdmin() || incoming().get('accountStatus', 'active') == 'active') &&
         // 18+ confirmation (open issue 1). Admins are exempt.
         (isAdmin() ||
           (incoming().get('ageConfirmed18', false) == true && incoming().ageConfirmedAt == request.time)) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(uid) && isValidUserProfile(incoming()) && (
-        (isAdmin() && incoming().updatedAt == request.time && incoming().createdAt == existing().createdAt) ||
+        (isAdmin() &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().createdAt == existing().createdAt) ||
         (isOwner(uid) &&
           incoming().uid == existing().uid &&
           incoming().createdAt == existing().createdAt &&

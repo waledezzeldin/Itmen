@@ -22,6 +22,7 @@ import {
   KeyRound,
   Ban,
   Search,
+  Settings,
 } from 'lucide-react';
 import { BUNDLED_SAFETY_CONFIG, DEFAULT_TRIAL_DAYS } from '../shared/safetyConfig';
 import { t } from '../shared/i18n';
@@ -44,6 +45,7 @@ import {
   PlanCountryScope,
   PlatformConfig,
   SubscriptionPlan,
+  UserProfile,
 } from '../shared/types';
 import {
   adminAssignPatientSubscription,
@@ -56,6 +58,7 @@ import {
   listAllDoctorLinksForAdmin,
   listAllDoctorsForAdmin,
   listAllPaymentsForAdmin,
+  listAllUsersForAdmin,
   listAuditLogs,
   listClinics,
   listDoctorCommissionsForAdmin,
@@ -79,10 +82,12 @@ import {
   revokeAdminInviteApi,
 } from '../lib/authApi';
 import { notifyEvent } from '../lib/notifications';
+import { AdminAccountsPanel } from '../components/AdminAccountsPanel';
 import { AdminCommissionsPanel } from '../components/AdminCommissionsPanel';
-import { Button, Card } from '../components/ui';
+import { AccountSettingsPanel } from '../components/AccountSettingsPanel';
+import { BottomShortcutNav, Button, Card, type BottomShortcutNavItem } from '../components/ui';
 
-type AdminTab = 'business' | 'payments' | 'commissions' | 'verify' | 'admins' | 'config' | 'audit';
+type AdminTab = 'business' | 'payments' | 'commissions' | 'accounts' | 'verify' | 'admins' | 'config' | 'audit' | 'profile';
 type DirectoryRole = 'admin' | 'doctor' | 'patient' | 'relative';
 interface DirectoryEntry {
   name: string;
@@ -127,6 +132,9 @@ const AUDIT_ACTION_LABELS: Record<string, { ar: string; en: string }> = {
   doctor_commission_created: { ar: 'تسجيل عمولة طبيب', en: 'Created doctor commission' },
   doctor_settlement_created: { ar: 'تسوية مستحقات طبيب', en: 'Settled doctor payout' },
   commission_rate_updated: { ar: 'تعديل نسبة عمولة الأطباء', en: 'Updated doctor commission rate' },
+  account_suspended: { ar: 'إيقاف حساب مستخدم', en: 'Suspended user account' },
+  account_reactivated: { ar: 'إعادة تفعيل حساب مستخدم', en: 'Reactivated user account' },
+  account_updated_by_admin: { ar: 'تحديث بيانات حساب بواسطة الإدارة', en: 'Updated user account details' },
 };
 
 const ROLE_LABELS: Record<DirectoryRole, { ar: string; en: string }> = {
@@ -205,12 +213,25 @@ export function AdminPortal({
   adminUid,
   locale,
   isAdmin,
+  profile,
+  adminMember,
+  isSuperAdmin = false,
+  onUpdateProfile,
+  onOpenNotifications,
+  onSignOut,
 }: {
   adminUid: string;
   locale: Locale;
   isAdmin: boolean;
+  profile: UserProfile | null;
+  adminMember: AdminMember | null;
+  isSuperAdmin?: boolean;
+  onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void>;
+  onOpenNotifications: () => void;
+  onSignOut: () => void;
 }) {
   const [tab, setTab] = useState<AdminTab>('business');
+  const [users, setUsers] = useState<UserProfile[]>([]);
   const [doctors, setDoctors] = useState<DoctorProfile[]>([]);
   const [doctorRequests, setDoctorRequests] = useState<DoctorSignupRequest[]>([]);
   const [docReqBusyId, setDocReqBusyId] = useState<string | null>(null);
@@ -289,7 +310,8 @@ export function AdminPortal({
     }
     setLoading(true);
     try {
-      const [docs, dReqs, clns, cfgs, aud, plns, subs, pays, dLinks, aMembers, aInvites, dComms, dStls] = await Promise.all([
+      const [allUsers, docs, dReqs, clns, cfgs, aud, plns, subs, pays, dLinks, aMembers, aInvites, dComms, dStls] = await Promise.all([
+        listAllUsersForAdmin().catch(() => [] as UserProfile[]),
         listAllDoctorsForAdmin(),
         listDoctorSignupRequestsForAdmin().catch(() => [] as DoctorSignupRequest[]),
         listClinics(),
@@ -304,6 +326,7 @@ export function AdminPortal({
         listDoctorCommissionsForAdmin().catch(() => [] as DoctorCommission[]),
         listDoctorSettlementsForAdmin().catch(() => [] as DoctorSettlement[]),
       ]);
+      setUsers(allUsers);
       setDoctors(docs);
       setDoctorRequests(dReqs);
       setClinics(clns);
@@ -365,13 +388,18 @@ export function AdminPortal({
         map.set(p.patientUid, { name: p.patientName, role: 'patient' });
       }
     }
+    for (const u of users) {
+      if (u.uid && u.displayName && !map.has(u.uid)) {
+        map.set(u.uid, { name: u.displayName, role: u.isDoctor ? 'doctor' : 'patient' });
+      }
+    }
     for (const [uid, entry] of Object.entries(resolvedAuditUsers)) {
       if (entry && !map.has(uid)) {
         map.set(uid, entry);
       }
     }
     return map;
-  }, [adminMembers, doctors, doctorLinks, subscriptions, payments, resolvedAuditUsers]);
+  }, [adminMembers, doctors, doctorLinks, subscriptions, payments, users, resolvedAuditUsers]);
 
   // Fetch any remaining audit UIDs from users/{uid} (allowed for admins by firestore.rules).
   useEffect(() => {
@@ -606,11 +634,108 @@ export function AdminPortal({
           .map(([cur, amt]) => `${amt.toLocaleString()} ${cur}`)
           .join(' · ');
 
+  const heldCommissionsCount = doctorCommissions.filter((c) => c.status === 'held').length;
+  const financeActive = tab === 'payments' || tab === 'commissions';
+  const teamActive = tab === 'accounts' || tab === 'verify' || tab === 'admins';
+  const systemActive = tab === 'config' || tab === 'audit';
+
+  const adminNavItems: BottomShortcutNavItem[] = [
+    {
+      id: 'business',
+      label: locale === 'ar' ? 'الأعمال' : 'Overview',
+      icon: Building2,
+      active: tab === 'business',
+      onClick: () => setTab('business'),
+      activeColor: 'var(--primary)',
+      activeSoft: 'var(--primary-soft)',
+    },
+    {
+      id: 'finance',
+      label: locale === 'ar' ? 'المالية' : 'Finance',
+      icon: CreditCard,
+      active: financeActive,
+      onClick: () => {
+        if (!financeActive) setTab(pendingPayments.length > 0 ? 'payments' : heldCommissionsCount > 0 ? 'commissions' : 'payments');
+      },
+      activeColor: 'var(--warm)',
+      activeSoft: 'var(--warm-soft)',
+      badgeCount: pendingPayments.length + heldCommissionsCount,
+    },
+    {
+      id: 'team',
+      label: locale === 'ar' ? 'الفريق' : 'Team',
+      icon: UserCheck,
+      active: teamActive,
+      onClick: () => {
+        if (!teamActive) setTab(pendingVerifyCount > 0 ? 'verify' : pendingAdmins.length > 0 ? 'admins' : 'accounts');
+      },
+      activeColor: 'var(--sky)',
+      activeSoft: 'var(--sky-soft)',
+      badgeCount: pendingVerifyCount + pendingAdmins.length,
+    },
+    {
+      id: 'system',
+      label: locale === 'ar' ? 'النظام' : 'System',
+      icon: ShieldCheck,
+      active: systemActive,
+      onClick: () => {
+        if (!systemActive) setTab('config');
+      },
+      activeColor: 'var(--sage)',
+      activeSoft: 'var(--sage-soft)',
+    },
+    {
+      id: 'profile',
+      label: locale === 'ar' ? 'الإعدادات' : 'Settings',
+      icon: Settings,
+      active: tab === 'profile',
+      onClick: () => setTab('profile'),
+      activeColor: 'var(--lavender)',
+      activeSoft: 'var(--lavender-soft)',
+    },
+  ];
+
+  const sectionSubTabs: { id: AdminTab; label: string; badge?: number }[] = financeActive
+    ? [
+        { id: 'payments', label: locale === 'ar' ? 'المدفوعات' : 'Payments', badge: pendingPayments.length },
+        { id: 'commissions', label: locale === 'ar' ? 'العمولات' : 'Commissions', badge: heldCommissionsCount },
+      ]
+    : teamActive
+      ? [
+          { id: 'accounts', label: locale === 'ar' ? 'الحسابات' : 'Accounts' },
+          { id: 'verify', label: locale === 'ar' ? 'الاعتماد' : 'Verify', badge: pendingVerifyCount },
+          { id: 'admins', label: locale === 'ar' ? 'المسؤولون' : 'Admins', badge: pendingAdmins.length },
+        ]
+      : systemActive
+        ? [
+            { id: 'config', label: locale === 'ar' ? 'الإعدادات' : 'Config' },
+            { id: 'audit', label: locale === 'ar' ? 'السجل' : 'Audit' },
+          ]
+        : [];
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-24">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold">{t(locale, 'A1_title')}</h1>
+          <h1 className="text-2xl font-bold">
+            {tab === 'profile'
+              ? locale === 'ar'
+                ? 'الحساب والإعدادات'
+                : 'Profile & Settings'
+              : financeActive
+                ? locale === 'ar'
+                  ? 'المالية والاشتراكات'
+                  : 'Finance & Commissions'
+                : teamActive
+                  ? locale === 'ar'
+                    ? 'الحسابات والفريق'
+                    : 'Accounts & Team'
+                  : systemActive
+                    ? locale === 'ar'
+                      ? 'إعدادات النظام والسجل'
+                      : 'System & Audit'
+                    : t(locale, 'A1_title')}
+          </h1>
           <p className="text-xs text-[var(--mute)]">
             {locale === 'ar'
               ? 'أرقام مجمّعة بدون محتوى إكلينيكي للمرضى (امتثال الخصوصية)'
@@ -618,45 +743,31 @@ export function AdminPortal({
           </p>
         </div>
 
-        <div className="inline-flex p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] flex-wrap gap-0.5">
-          {[
-            { id: 'business' as const, label: locale === 'ar' ? 'الأعمال والعيادات' : 'Business & Clinics' },
-            { id: 'payments' as const, label: t(locale, 'A2_paymentsTab'), badge: pendingPayments.length },
-            {
-              id: 'commissions' as const,
-              label: locale === 'ar' ? 'عمولات الأطباء' : 'Commissions',
-              badge: doctorCommissions.filter((c) => c.status === 'held').length,
-            },
-            { id: 'verify' as const, label: t(locale, 'A2_verifyTab'), badge: pendingVerifyCount },
-            {
-              id: 'admins' as const,
-              label: locale === 'ar' ? 'المسؤولون' : 'Admins',
-              badge: pendingAdmins.length,
-            },
-            { id: 'config' as const, label: t(locale, 'A2_configTab') },
-            { id: 'audit' as const, label: t(locale, 'A2_auditTab') },
-          ].map((tb) => (
-            <button
-              key={tb.id}
-              type="button"
-              onClick={() => setTab(tb.id)}
-              className={`px-3.5 py-2 rounded-[8px] text-sm font-medium cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                tab === tb.id ? 'bg-[var(--primary)] text-white' : 'text-[var(--ink-2)]'
-              }`}
-            >
-              <span>{tb.label}</span>
-              {tb.badge ? (
-                <span
-                  className={`px-1.5 py-0.5 rounded-full text-[11px] font-code tabular-nums ${
-                    tab === tb.id ? 'bg-white/25 text-white' : 'bg-[var(--warm-soft)] text-[var(--warm)]'
-                  }`}
-                >
-                  {tb.badge}
-                </span>
-              ) : null}
-            </button>
-          ))}
-        </div>
+        {sectionSubTabs.length > 0 && (
+          <div className="flex flex-wrap max-w-full p-1 rounded-[12px] bg-[var(--surface)] border border-[var(--line)] gap-1">
+            {sectionSubTabs.map((tb) => (
+              <button
+                key={tb.id}
+                type="button"
+                onClick={() => setTab(tb.id)}
+                className={`px-3 py-2 rounded-[8px] text-xs sm:text-sm font-medium cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                  tab === tb.id ? 'bg-[var(--primary)] text-white' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                }`}
+              >
+                <span>{tb.label}</span>
+                {tb.badge ? (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[11px] font-code tabular-nums ${
+                      tab === tb.id ? 'bg-white/25 text-white' : 'bg-[var(--warm-soft)] text-[var(--warm)]'
+                    }`}
+                  >
+                    {tb.badge}
+                  </span>
+                ) : null}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {busyMsg && (
@@ -680,17 +791,59 @@ export function AdminPortal({
                   <div className="text-2xl font-bold tabular-nums mt-1">{clinics.length}</div>
                 </Card>
                 <Card>
-                  <div className="text-xs text-[var(--mute)]">
-                    {locale === 'ar' ? 'أطباء معتمدون' : 'Verified Doctors'}
-                  </div>
-                  <div className="text-2xl font-bold tabular-nums mt-1">{verifiedDoctorsCount}</div>
+                  <button
+                    type="button"
+                    onClick={() => setTab('accounts')}
+                    className="w-full text-start cursor-pointer group"
+                  >
+                    <div className="text-xs text-[var(--mute)] group-hover:text-[var(--primary)] transition-colors">
+                      {locale === 'ar' ? 'أطباء معتمدون ← إدارة الحسابات' : 'Verified Doctors → Manage Accounts'}
+                    </div>
+                    <div className="text-2xl font-bold tabular-nums mt-1">{verifiedDoctorsCount}</div>
+                  </button>
                 </Card>
                 <Card>
-                  <div className="text-xs text-[var(--mute)]">
-                    {locale === 'ar' ? 'اشتراكات مرضى نشطة' : 'Active Patient Plans'}
-                  </div>
-                  <div className="text-2xl font-bold tabular-nums mt-1">{activeSubscriptions.length}</div>
+                  <button
+                    type="button"
+                    onClick={() => setTab('accounts')}
+                    className="w-full text-start cursor-pointer group"
+                  >
+                    <div className="text-xs text-[var(--mute)] group-hover:text-[var(--primary)] transition-colors">
+                      {locale === 'ar' ? 'اشتراكات مرضى نشطة' : 'Active Patient Plans'}
+                    </div>
+                    <div className="text-2xl font-bold tabular-nums mt-1">{activeSubscriptions.length}</div>
+                  </button>
                 </Card>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  className="min-h-[40px] px-3.5 text-xs sm:text-sm"
+                  onClick={() => setTab('accounts')}
+                >
+                  <Users className="w-4 h-4" strokeWidth={1.75} />
+                  <span>{locale === 'ar' ? 'إدارة حسابات العملاء والأطباء' : 'Manage Client & Doctor Accounts'}</span>
+                </Button>
+                <Button
+                  variant="secondary"
+                  className="min-h-[40px] px-3.5 text-xs sm:text-sm"
+                  onClick={() => setTab('admins')}
+                >
+                  <UserPlus className="w-4 h-4" strokeWidth={1.75} />
+                  <span>{locale === 'ar' ? 'إضافة وإدارة المسؤولين' : 'Add & Manage Admins'}</span>
+                </Button>
+                <Button
+                  variant="secondary"
+                  className="min-h-[40px] px-3.5 text-xs sm:text-sm"
+                  onClick={() => setTab('verify')}
+                >
+                  <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
+                  <span>
+                    {locale === 'ar' ? 'اعتماد الأطباء' : 'Verify Doctors'}
+                    {pendingVerifyCount > 0 ? ` (${pendingVerifyCount})` : ''}
+                  </span>
+                </Button>
               </div>
 
               <Card className="space-y-4">
@@ -1574,6 +1727,27 @@ export function AdminPortal({
           )}
 
           {/* A2 Doctor Signup Requests & Registered Doctor Verification */}
+          {/* Active Accounts Management (Clients & Doctors) */}
+          {tab === 'accounts' && (
+            <AdminAccountsPanel
+              adminUid={adminUid}
+              locale={locale}
+              users={users}
+              doctors={doctors}
+              adminMembers={adminMembers}
+              doctorLinks={doctorLinks}
+              subscriptions={subscriptions}
+              onReload={loadAll}
+              onFlash={(msg) => setBusyMsg(msg)}
+              onManageClientPlan={(clientUid, clientName) => {
+                setAssignPatientUid(clientUid);
+                setAssignPatientName(clientName);
+                setTab('payments');
+              }}
+              onOpenAdmins={() => setTab('admins')}
+            />
+          )}
+
           {tab === 'verify' && (
             <div className="space-y-6">
               {/* Pre-Auth Doctor Signup Requests Queue */}
@@ -1805,96 +1979,7 @@ export function AdminPortal({
           {/* A4 Admin Team Creation, Invites & Access Approvals */}
           {tab === 'admins' && (
             <div className="space-y-6">
-              {/* Pending Admin Access Requests */}
-              <Card className="space-y-4">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <h3 className="font-semibold flex items-center gap-2">
-                    <UserCheck className="w-5 h-5 text-[var(--warm)]" strokeWidth={1.75} />
-                    <span>
-                      {locale === 'ar'
-                        ? `طلبات صلاحية الأدمن المعلّقة (${pendingAdmins.length})`
-                        : `Pending Admin Access Requests (${pendingAdmins.length})`}
-                    </span>
-                  </h3>
-                  <span className="text-xs text-[var(--mute)]">
-                    {locale === 'ar'
-                      ? 'الحسابات المضافة مسبقًا تتعرّف تلقائيًا عند تسجيل الدخول الموحد دون أي زر خاص'
-                      : 'Pre-approved admins are recognized automatically on unified sign-in'}
-                  </span>
-                </div>
-
-                {pendingAdmins.length === 0 ? (
-                  <p className="text-sm text-[var(--mute)]">
-                    {locale === 'ar'
-                      ? 'لا توجد طلبات أدمن معلّقة حاليًا.'
-                      : 'No pending admin requests at the moment.'}
-                  </p>
-                ) : (
-                  <div className="divide-y divide-[var(--line)]">
-                    {pendingAdmins.map((req) => (
-                      <div key={req.uid} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
-                        <div className="space-y-0.5">
-                          <div className="font-semibold flex items-center gap-2 flex-wrap">
-                            <span>{req.displayName}</span>
-                            {req.roleLabel && (
-                              <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--primary-soft)] text-[var(--primary)]">
-                                {req.roleLabel}
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-xs text-[var(--mute)] font-code" dir="ltr">
-                            {req.email || req.phone || req.uid} · UID: {req.uid.slice(0, 12)}...
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <Button
-                            variant="primary"
-                            className="min-h-[40px] px-3.5 text-sm"
-                            onClick={async () => {
-                              await reviewAdminMember({
-                                targetUid: req.uid,
-                                status: 'active',
-                                adminUid,
-                              });
-                              setBusyMsg(
-                                locale === 'ar'
-                                  ? `تم اعتماد ${req.displayName} كمسؤول للنظام.`
-                                  : `Approved ${req.displayName} as Admin.`
-                              );
-                              await loadAll();
-                            }}
-                          >
-                            <Check className="w-4 h-4" strokeWidth={1.75} />
-                            <span>{locale === 'ar' ? 'اعتماد كـ Admin' : 'Approve Admin'}</span>
-                          </Button>
-                          <Button
-                            variant="danger"
-                            className="min-h-[40px] px-3.5 text-sm"
-                            onClick={async () => {
-                              await reviewAdminMember({
-                                targetUid: req.uid,
-                                status: 'revoked',
-                                adminUid,
-                              });
-                              setBusyMsg(
-                                locale === 'ar'
-                                  ? `تم رفض طلب ${req.displayName}.`
-                                  : `Rejected request from ${req.displayName}.`
-                              );
-                              await loadAll();
-                            }}
-                          >
-                            <X className="w-4 h-4" strokeWidth={1.75} />
-                            <span>{locale === 'ar' ? 'رفض' : 'Reject'}</span>
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </Card>
-
-              {/* Create / Pre-Approve New Admin */}
+              {/* Create / Pre-Approve New Admin (always front & center) */}
               <Card className="space-y-4">
                 <div className="space-y-1">
                   <h3 className="font-semibold flex items-center gap-2">
@@ -1912,7 +1997,7 @@ export function AdminPortal({
                   </p>
                 </div>
 
-                <div className="inline-flex p-1 rounded-[12px] bg-[var(--bg)] border border-[var(--line)] gap-1">
+                <div className="flex flex-wrap max-w-full p-1 rounded-[12px] bg-[var(--bg)] border border-[var(--line)] gap-1">
                   {[
                     {
                       id: 'email' as const,
@@ -2008,6 +2093,95 @@ export function AdminPortal({
                     </span>
                   </Button>
                 </div>
+              </Card>
+
+              {/* Pending Admin Access Requests */}
+              <Card className="space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <h3 className="font-semibold flex items-center gap-2">
+                    <UserCheck className="w-5 h-5 text-[var(--warm)]" strokeWidth={1.75} />
+                    <span>
+                      {locale === 'ar'
+                        ? `طلبات صلاحية الأدمن المعلّقة (${pendingAdmins.length})`
+                        : `Pending Admin Access Requests (${pendingAdmins.length})`}
+                    </span>
+                  </h3>
+                  <span className="text-xs text-[var(--mute)]">
+                    {locale === 'ar'
+                      ? 'الحسابات المضافة مسبقًا تتعرّف تلقائيًا عند تسجيل الدخول الموحد دون أي زر خاص'
+                      : 'Pre-approved admins are recognized automatically on unified sign-in'}
+                  </span>
+                </div>
+
+                {pendingAdmins.length === 0 ? (
+                  <p className="text-sm text-[var(--mute)]">
+                    {locale === 'ar'
+                      ? 'لا توجد طلبات أدمن معلّقة حاليًا.'
+                      : 'No pending admin requests at the moment.'}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[var(--line)]">
+                    {pendingAdmins.map((req) => (
+                      <div key={req.uid} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
+                        <div className="space-y-0.5">
+                          <div className="font-semibold flex items-center gap-2 flex-wrap">
+                            <span>{req.displayName}</span>
+                            {req.roleLabel && (
+                              <span className="text-xs px-2 py-0.5 rounded-full bg-[var(--primary-soft)] text-[var(--primary)]">
+                                {req.roleLabel}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[var(--mute)] font-code" dir="ltr">
+                            {req.email || req.phone || req.uid} · UID: {req.uid.slice(0, 12)}...
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="primary"
+                            className="min-h-[40px] px-3.5 text-sm"
+                            onClick={async () => {
+                              await reviewAdminMember({
+                                targetUid: req.uid,
+                                status: 'active',
+                                adminUid,
+                              });
+                              setBusyMsg(
+                                locale === 'ar'
+                                  ? `تم اعتماد ${req.displayName} كمسؤول للنظام.`
+                                  : `Approved ${req.displayName} as Admin.`
+                              );
+                              await loadAll();
+                            }}
+                          >
+                            <Check className="w-4 h-4" strokeWidth={1.75} />
+                            <span>{locale === 'ar' ? 'اعتماد كـ Admin' : 'Approve Admin'}</span>
+                          </Button>
+                          <Button
+                            variant="danger"
+                            className="min-h-[40px] px-3.5 text-sm"
+                            onClick={async () => {
+                              await reviewAdminMember({
+                                targetUid: req.uid,
+                                status: 'revoked',
+                                adminUid,
+                              });
+                              setBusyMsg(
+                                locale === 'ar'
+                                  ? `تم رفض طلب ${req.displayName}.`
+                                  : `Rejected request from ${req.displayName}.`
+                              );
+                              await loadAll();
+                            }}
+                          >
+                            <X className="w-4 h-4" strokeWidth={1.75} />
+                            <span>{locale === 'ar' ? 'رفض' : 'Reject'}</span>
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </Card>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -2348,8 +2522,26 @@ export function AdminPortal({
               )}
             </Card>
           )}
+
+          {/* Profile & Settings */}
+          {tab === 'profile' && (
+            <AccountSettingsPanel
+              role="admin"
+              profile={profile}
+              locale={locale}
+              adminMember={adminMember}
+              isSuperAdmin={isSuperAdmin}
+              onUpdateProfile={onUpdateProfile}
+              onOpenNotifications={onOpenNotifications}
+              onSignOut={onSignOut}
+            />
+          )}
         </>
       )}
+      <BottomShortcutNav
+        items={adminNavItems}
+        ariaLabel={locale === 'ar' ? 'تنقل لوحة الإدارة' : 'Admin portal navigation'}
+      />
     </div>
   );
 }

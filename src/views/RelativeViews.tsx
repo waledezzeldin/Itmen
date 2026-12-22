@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ShieldAlert, CheckCircle2, HeartHandshake, Calendar, AlertCircle } from 'lucide-react';
 import { BUNDLED_SAFETY_CONFIG } from '../shared/safetyConfig';
 import { CONCERN_CHIPS, promptArFor, RELATIVE_PRE_SESSION_QUESTIONS } from '../shared/questionBank';
+import { assessRelativeReportRisk, combineRisk } from '../shared/riskEngine';
 import { t, byForm } from '../shared/i18n';
 import {
   CareLink,
@@ -231,19 +232,21 @@ export function RelativePortal({
               onClick={async () => {
                 setSubmitting(true);
                 try {
-                  const maxScore = Math.max(0, ...answers.map((a) => a.score));
-                  const riskLevel: RiskLevel = maxScore >= 3 ? 3 : maxScore >= 2 ? 2 : maxScore === 1 ? 1 : 0;
-                  const reasons = answers.filter((a) => a.score >= 2).map((a) => `${a.label}: ${a.value}`);
+                  const evalRes = assessRelativeReportRisk({
+                    answers,
+                    freeText: openNote.trim(),
+                  });
                   await submitRelativeReport(selectedLink.subjectUid, {
                     relativeUid: uid,
                     relativeName: displayName,
                     type: 'pre_session',
                     answers,
                     freeText: openNote.trim() || undefined,
-                    riskLevel,
-                    riskReasons: reasons.length > 0 ? reasons : ['Routine pre-session observer report'],
+                    riskLevel: evalRes.level,
+                    riskReasons: evalRes.reasons.length > 0 ? evalRes.reasons : ['Routine pre-session observer report'],
                     submittedAt: new Date().toISOString(),
                   });
+                  const riskLevel = evalRes.level;
                   setGuidanceMsg(
                     locale === 'ar'
                       ? 'شكرًا، رأيك وصل للدكتور بأمان.'
@@ -334,8 +337,12 @@ export function RelativePortal({
                 text: concernText,
                 knownNames: [selectedLink.subjectName, displayName],
               });
-              const chipRisk = concernChips.includes('talk_death') ? 3 : concernChips.length > 0 ? 1 : 0;
-              const finalRisk = Math.max(chipRisk, agentRes.riskLevel) as RiskLevel;
+              const ruleEval = assessRelativeReportRisk({
+                concernChips,
+                freeText: concernText,
+              });
+              const finalRisk = combineRisk(ruleEval.level, agentRes.riskLevel as RiskLevel);
+              const reasons = [...ruleEval.reasons, ...(agentRes.reason ? [agentRes.reason] : [])];
               await submitRelativeReport(selectedLink.subjectUid, {
                 relativeUid: uid,
                 relativeName: displayName,
@@ -344,7 +351,7 @@ export function RelativePortal({
                 concernChips,
                 freeText: concernText.trim() || undefined,
                 riskLevel: finalRisk,
-                riskReasons: [agentRes.reason || 'Relative concern submitted'],
+                riskReasons: reasons.length > 0 ? reasons : ['Relative concern submitted'],
                 submittedAt: new Date().toISOString(),
               });
               setGuidanceMsg(

@@ -194,7 +194,7 @@ export function IndicatorHeatStrip({
         <p className="text-xs text-[var(--mute)]">
           {locale === 'ar'
             ? 'كل صف سؤال، كل خانة يوم. اللون الأغمق = إجابة أشد. الخانة الفاضية = السؤال ماتسألش اليوم ده. الإطار الأحمر = تخطّى حد القلق المبدئي. مؤشرات يومية، مش درجات مقاييس معتمدة.'
-            : 'One row per question, one cell per day. Darker = more severe answer. Empty = not asked that day. Red outline = above the draft concern threshold. Daily indicators, not validated scale totals.'}
+            : 'One row per question, one cell per day. Darker = more severe answer. Empty = not asked that day. Red outline = above the concern threshold. Daily indicators, not validated scale totals.'}
         </p>
       </div>
       <div className="overflow-x-auto">
@@ -312,11 +312,6 @@ export function QuestionnaireTrendChart({
                 {locale === 'ar' ? 'آخر PHQ-9: البند ٩ (أفكار الموت أو إيذاء النفس) أكبر من صفر.' : 'Latest PHQ-9: item 9 (thoughts of death or self-harm) above zero.'}
               </p>
             )}
-            <p className="text-[11px] text-[var(--mute)]">
-              {locale === 'ar'
-                ? 'حدود الشدة القياسية للمقياس — يراجعها الاستشاري. النص العربي مسودة لحين اعتماد نسخة عربية موثّقة.'
-                : 'Standard severity bands — to be confirmed by the consultant. Arabic text is a draft until a validated Arabic version is adopted.'}
-            </p>
           </Card>
         );
       })}

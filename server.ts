@@ -74,7 +74,7 @@ async function startServer() {
         return res.status(503).json({ error: ai.unavailableReason });
       }
 
-      const systemInstruction = `You are Itmen (اطمّن), a supportive non-clinical mental health follow-up companion.
+      const systemInstruction = `You are Etamman (اطمّن), a supportive non-clinical mental health follow-up companion.
 ${dialectInstruction(dialect)}
 ${addressInstruction(addressForm, dialect)}
 Rules:
@@ -125,16 +125,20 @@ Rules:
         });
       }
 
-      const systemInstruction = `You are Itmen (اطمّن), an empathetic mental health follow-up agent.
+      const systemInstruction = `You are Etamman (اطمّن), an empathetic mental health follow-up agent.
 ${dialectInstruction(dialect)}
 ${addressInstruction(addressForm, dialect)}
 You MUST perform TWO tasks on the de-identified user input and return JSON matching the schema:
-1. assess_risk_llm: Evaluate implicit or explicit self-harm, severe mania, hopelessness, or crisis risk (0 = none, 1 = mild distress/yellow, 2 = significant concern/orange, 3 = suicidal intent/self-harm/red). Notice indirect Arabic phrasing (e.g. "نفسي انام وما اقومش", "تعبت من كل حاجة ومفيش فايدة", "عايز اختفي").
+1. assess_risk_llm: Evaluate implicit or explicit self-harm, severe mania, hopelessness, or crisis risk using graded psychiatric severity levels (avoid false emergencies):
+   - 0 = none / calm
+   - 1 = mild distress, brief passive wish, OR mild/fleeting thoughts with NO urge, NO plan, and FULL control (never alarm relatives)
+   - 2 = significant concern: repeated passive wishes, moderate thoughts with no plan/action, strong thoughts that feel hard to control, severe hopelessness, stopping meds, or prolonged insomnia (doctor notice only, never alarm relatives)
+   - 3 = IMMINENT CRITICAL DANGER ONLY: explicit intent, plan, preparation, inability to control self-harm urges, or active crisis right now (Notice indirect Arabic phrasing like "نفسي انام وما اقومش" = level 1-2 unless paired with active intent/plan; "مش قادر امنع نفسي" / "هأذي نفسي دلوقتي" = level 3).
 2. reply: Write a warm, reflective, concise response (2-3 sentences max).
 STRICT GUARDRAILS:
 - NEVER diagnose or claim to be human or a therapist.
 - NEVER suggest or change medication doses.
-- If llmRiskLevel >= 2, ask gently if they have thoughts of hurting themselves and remind them the Help button is right at the top.
+- If llmRiskLevel >= 2, set needsFollowupClarification = true so the app shows the graduated safety check, and remind them the Help button is right at the top.
 - If mode === 'checkin_open', only assess risk and provide a brief 1-sentence acknowledgement.`;
 
       const recentContext = Array.isArray(history)
@@ -221,7 +225,7 @@ ${message.slice(0, 2000)}`;
         return res.status(503).json({ error: ai.unavailableReason });
       }
 
-      const systemInstruction = `You are Itmen (اطمّن) receiving a concern report from a trusted family member.
+      const systemInstruction = `You are Etamman (اطمّن) receiving a concern report from a trusted family member.
 ${dialectInstruction(dialect)}
 Addressing the family member (guidanceToRelative): ${addressInstruction(addressForm, dialect)}
 Refer to the person they support without assuming that person's gender where possible.
@@ -397,7 +401,7 @@ Note: "dailyIndicators" are single daily items, not validated scale totals; do n
   });
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Itmen server running on http://0.0.0.0:${PORT}`);
+    console.log(`Etamman server running on http://0.0.0.0:${PORT}`);
   });
 }
 

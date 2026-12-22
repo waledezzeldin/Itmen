@@ -35,6 +35,10 @@
         "addressForm": { "type": "string", "enum": ["male", "female", "unspecified"] },
         "isDoctor": { "type": "boolean" },
         "doctorStatus": { "type": "string", "enum": ["none", "pending", "verified", "rejected"] },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
+        "suspendedReason": { "type": "string", "maxLength": 300 },
+        "suspendedAt": { "type": "string", "maxLength": 40 },
+        "suspendedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "theme": { "type": "string", "enum": ["light", "dark"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

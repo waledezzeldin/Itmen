@@ -4,9 +4,9 @@ self.addEventListener('push', (event) => {
   try {
     data = event.data ? event.data.json() : {};
   } catch (e) {
-    data = { title: 'Itmen', body: event.data ? event.data.text() : '' };
+    data = { title: 'Etamman', body: event.data ? event.data.text() : '' };
   }
-  const title = data.title || 'Itmen — اطمّن';
+  const title = data.title || 'Etamman — اطمّن';
   const options = {
     body: data.body || '',
     icon: '/pwa-192x192.png?v=2',

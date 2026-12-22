@@ -81,7 +81,7 @@ export function buildMessage(m: MessageInput): Built {
         b: `${sName} ${sf ? 'محتاجة' : 'محتاج'} حد ${sf ? 'يطمّن عليها' : 'يطمّن عليه'} دلوقتي. ${callAr} حالًا، ولو في خطر ${v(r, 'اتصل', 'اتصلي')} بالإسعاف ${m.emergencyNumber}.`,
       };
       const en = {
-        t: 'Itmen safety alert',
+        t: 'Etamman safety alert',
         b: `${sName} needs someone to check on them now. Please call them right away. If they are in danger, call ${m.emergencyNumber}.`,
       };
       return pick(r, ar, en);
@@ -102,7 +102,7 @@ export function buildMessage(m: MessageInput): Built {
       };
       return pick(r, ar, en, {
         ar: [`اطمّن: تنبيه ${lvlAr}`, `فيه تنبيه جديد لمريض (${sName}). افتح اطمّن للتفاصيل.`],
-        en: [`Itmen: ${lvlEn} alert`, `New alert for a patient (${sName}). Open Itmen for details.`],
+        en: [`Etamman: ${lvlEn} alert`, `New alert for a patient (${sName}). Open Etamman for details.`],
       });
     }
     case 'appointment_scheduled': {

@@ -37,8 +37,8 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { DAILY_CHAT_CAP } from '../shared/safetyConfig';
-import { labelArFor, nextSafetyStep, promptArFor, QuestionDef, selectQuestions } from '../shared/questionBank';
+import { BUNDLED_SAFETY_CONFIG, DAILY_CHAT_CAP } from '../shared/safetyConfig';
+import { labelArFor, nextSafetyStep, promptArFor, QuestionDef, SAFETY_ACTIVE_OPTIONS, selectQuestions } from '../shared/questionBank';
 import { assessRiskRules, combineRisk, scoreAssessment } from '../shared/riskEngine';
 import { evaluatePatientEntitlement } from '../shared/subscription';
 import { byForm, t } from '../shared/i18n';
@@ -467,6 +467,10 @@ export function PatientPortal({
       }
 
       const rules = assessRiskRules({ scores, freeText, recentCheckins: checkins });
+      scores.stabilityScore = rules.stabilityScore;
+      scores.stabilityBand = rules.stabilityBand;
+      scores.riskScore = rules.riskScore;
+      scores.safetySeverity = rules.safetySeverity;
 
       let llmLevel: RiskLevel = 0;
       let llmReason = '';
@@ -497,24 +501,49 @@ export function PatientPortal({
         missed: false,
       });
 
-      // Persist per-medication adherence log for yesterday if patient has prescribed medications
-      if (dueYesterday.length > 0 && scores.medicationTaken !== undefined) {
-        const entries = dueYesterday.map((m) => {
-          const isMissed =
-            scores.medicationTaken === false && missedMedIdsDraft.includes(m.id);
-          return buildLogEntry({
-            med: m,
-            dateId: yesterdayId,
-            status: isMissed ? 'missed' : 'taken',
-            missedReason: isMissed ? missedMedReasonsDraft[m.id] || 'forgot' : undefined,
+      // Persist per-medication adherence log for yesterday AND sync today's unlogged meds
+      // so the home-screen medication card immediately reflects check-in logging and dims until tomorrow.
+      if (scores.medicationTaken !== undefined) {
+        if (dueYesterday.length > 0) {
+          const entries = dueYesterday.map((m) => {
+            const isMissed =
+              scores.medicationTaken === false && missedMedIdsDraft.includes(m.id);
+            return buildLogEntry({
+              med: m,
+              dateId: yesterdayId,
+              status: isMissed ? 'missed' : 'taken',
+              missedReason: isMissed ? missedMedReasonsDraft[m.id] || 'forgot' : undefined,
+            });
           });
+          await upsertMedicationLogEntries({
+            subjectUid: subject.uid,
+            dateId: yesterdayId,
+            entries,
+            source: 'checkin',
+          }).catch(() => {});
+        }
+        const dueToday = medications.filter((m) => {
+          const eff = resolveEffectiveMedicationForDate(m, todayId);
+          return eff.state === 'active' || eff.state === 'tapering';
         });
-        await upsertMedicationLogEntries({
-          subjectUid: subject.uid,
-          dateId: yesterdayId,
-          entries,
-          source: 'checkin',
-        }).catch(() => {});
+        if (dueToday.length > 0) {
+          const todayEntries = dueToday.map((m) => {
+            const isMissed =
+              scores.medicationTaken === false && missedMedIdsDraft.includes(m.id);
+            return buildLogEntry({
+              med: m,
+              dateId: todayId,
+              status: isMissed ? 'missed' : 'taken',
+              missedReason: isMissed ? missedMedReasonsDraft[m.id] || 'forgot' : undefined,
+            });
+          });
+          await upsertMedicationLogEntries({
+            subjectUid: subject.uid,
+            dateId: todayId,
+            entries: todayEntries,
+            source: 'checkin',
+          }).catch(() => {});
+        }
         await loadMedicationsData();
       }
 
@@ -764,20 +793,139 @@ export function PatientPortal({
             </div>
           )}
 
-          {currentQ.kind === 'choice_list' && currentQ.options && (() => {
+          {currentQ.id === 'med_missed_picker' && (() => {
+            const targetDateId = addDaysToDateId(localDateId(), -1);
+            const activeMeds = medications.filter((m) => {
+              const eff = resolveEffectiveMedicationForDate(m, localDateId());
+              const effY = resolveEffectiveMedicationForDate(m, targetDateId);
+              return (
+                eff.state === 'active' ||
+                eff.state === 'tapering' ||
+                effY.state === 'active' ||
+                effY.state === 'tapering'
+              );
+            });
+            return (
+              <div className="space-y-4">
+                <p className="text-sm text-[var(--mute)]">
+                  {locale === 'ar'
+                    ? 'اختار الدواء اللي فوتّه وسبب عدم أخذه — ده بيساعد طبيبك يتابع خطتك بدقة.'
+                    : 'Choose each medication you missed and the reason — this helps your doctor track your plan accurately.'}
+                </p>
+                <div className="space-y-2.5">
+                  {activeMeds.map((m) => {
+                    const eff = resolveEffectiveMedicationForDate(m, localDateId());
+                    const checked = missedMedIdsDraft.includes(m.id);
+                    return (
+                      <div
+                        key={m.id}
+                        className={`p-3.5 rounded-[16px] border space-y-2.5 transition-colors ${
+                          checked
+                            ? 'border-[var(--danger)]/50 bg-[var(--danger)]/5'
+                            : 'border-[var(--line)] bg-[var(--surface)]'
+                        }`}
+                      >
+                        <label className="flex items-center justify-between gap-2 cursor-pointer">
+                          <div className="flex items-center gap-3">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setMissedMedIdsDraft((prev) =>
+                                  prev.includes(m.id)
+                                    ? prev.filter((id) => id !== m.id)
+                                    : [...prev, m.id]
+                                )
+                              }
+                            />
+                            <div>
+                              <div className="text-sm font-semibold">{m.name}</div>
+                              <div className="text-[11px] font-code text-[var(--mute)]">
+                                {formatDose(
+                                  eff.effectiveDoseAmount,
+                                  eff.effectiveDoseUnit,
+                                  locale
+                                )}
+                                {eff.state === 'tapering'
+                                  ? locale === 'ar'
+                                    ? ' · تخفيف تدريجي'
+                                    : ' · tapering'
+                                  : ''}
+                              </div>
+                            </div>
+                          </div>
+                        </label>
+                        {checked && (
+                          <div className="space-y-1.5 pt-1">
+                            <div className="text-[11px] font-medium text-[var(--ink-2)]">
+                              {locale === 'ar' ? 'سبب التفويت:' : 'Reason missed:'}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {(
+                                [
+                                  'forgot',
+                                  'side_effects',
+                                  'ran_out',
+                                  'felt_better',
+                                  'cost',
+                                  'other',
+                                ] as MedicationMissedReason[]
+                              ).map((r) => (
+                                <button
+                                  key={r}
+                                  type="button"
+                                  onClick={() =>
+                                    setMissedMedReasonsDraft((prev) => ({
+                                      ...prev,
+                                      [m.id]: r,
+                                    }))
+                                  }
+                                  className={`text-[11px] px-2.5 py-1.5 rounded-[8px] border cursor-pointer transition-colors ${
+                                    (missedMedReasonsDraft[m.id] || 'forgot') === r
+                                      ? 'bg-[var(--danger)] text-white border-[var(--danger)]'
+                                      : 'bg-[var(--bg)] border-[var(--line)] text-[var(--ink-2)]'
+                                  }`}
+                                >
+                                  {MISSED_REASON_LABELS[r][locale]}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <Button
+                  variant="primary"
+                  className="w-full"
+                  disabled={missedMedIdsDraft.length === 0}
+                  onClick={() => setQIdx((i) => Math.min(total - 1, i + 1))}
+                >
+                  {t(locale, 'next')}
+                </Button>
+              </div>
+            );
+          })()}
+
+          {currentQ.kind === 'choice_list' && currentQ.id !== 'med_missed_picker' && currentQ.options && (() => {
             const yesterdayId = addDaysToDateId(localDateId(), -1);
-            const dueYesterday =
+            const activeMedsForPicker =
               currentQ.id === 'med_adherence'
                 ? medications.filter((m) => {
-                    const eff = resolveEffectiveMedicationForDate(m, yesterdayId);
-                    return eff.state === 'active' || eff.state === 'tapering';
+                    const effT = resolveEffectiveMedicationForDate(m, localDateId());
+                    const effY = resolveEffectiveMedicationForDate(m, yesterdayId);
+                    return (
+                      effT.state === 'active' ||
+                      effT.state === 'tapering' ||
+                      effY.state === 'active' ||
+                      effY.state === 'tapering'
+                    );
                   })
                 : [];
             const selectedVal = answers.find((a) => a.questionId === currentQ.id)?.value as
               | number
               | undefined;
-            const showMedPicker =
-              currentQ.id === 'med_adherence' && selectedVal === 0 && dueYesterday.length > 0;
 
             return (
               <div className="space-y-4">
@@ -786,14 +934,24 @@ export function PatientPortal({
                   value={selectedVal}
                   locale={locale}
                   onSelect={(opt) => {
-                    // Safety step 2 (active thoughts) → immediate red interrupt (AT-01)
-                    if ((currentQ.id === 'safety_active' || currentQ.id === 'cssrs_intent') && opt.value === 1) {
+                    // Safety step 2 (active thoughts, 5-level C-SSRS + Self-Control scale):
+                    // Only level 4 (severe / cannot control / plan / intent) or legacy cssrs_intent >= 1 triggers immediate Red + relative alert.
+                    // Levels 1-3 finish cleanly with proportional Yellow/Orange doctor notifications (never false relative panic).
+                    if (
+                      (currentQ.id === 'safety_active' && opt.value >= 4) ||
+                      (currentQ.id === 'cssrs_intent' && opt.value >= 1)
+                    ) {
                       const next = answers.filter((a) => a.questionId !== currentQ.id);
-                      next.push({ questionId: currentQ.id, module: currentQ.module, value: 1 });
+                      next.push({
+                        questionId: currentQ.id,
+                        module: currentQ.module,
+                        value: opt.value,
+                        label: locale === 'ar' ? labelArFor(opt) : opt.labelEn,
+                      });
                       finalizeCheckin(next, openTextDraft);
                       return;
                     }
-                    // Safety step 1 "yes" → ask step 2 next; "no" → remove a step 2 added earlier.
+                    // Safety step 1 (any passive level >= 1) → ask graded step 2 next; 0 → remove any step 2 added earlier.
                     if (currentQ.id === 'safety_passive') {
                       const follow = nextSafetyStep(currentQ.id, opt.value);
                       setCheckinQuestions((prev) => {
@@ -811,17 +969,37 @@ export function PatientPortal({
                       setTimeout(() => setQIdx((i) => i + 1), 350);
                       return;
                     }
-                    // If patient says they missed medication and has prescribed meds, keep step open to specify which one(s)!
-                    if (currentQ.id === 'med_adherence' && opt.value === 0 && dueYesterday.length > 0) {
-                      recordAnswerAndAdvance(
-                        opt.value,
-                        locale === 'ar' ? labelArFor(opt) : opt.labelEn,
-                        false
-                      );
+                    // If patient says they missed medication and has prescribed meds,
+                    // insert a dedicated next screen to choose which medication(s) and the reason!
+                    if (currentQ.id === 'med_adherence' && opt.value === 0 && activeMedsForPicker.length > 0) {
+                      const pickerStep: QuestionDef = {
+                        id: 'med_missed_picker',
+                        module: 'mood',
+                        kind: 'choice_list',
+                        promptAr: 'أي دواء بالتحديد فوتّه وما السبب؟',
+                        promptArF: 'أي دواء بالتحديد فوتّيه وما السبب؟',
+                        promptEn: 'Which medication(s) did you miss, and why?',
+                      };
+                      setCheckinQuestions((prev) => {
+                        const without = prev.filter((q) => q.id !== 'med_missed_picker');
+                        const at = without.findIndex((q) => q.id === currentQ.id);
+                        return [...without.slice(0, at + 1), pickerStep, ...without.slice(at + 1)];
+                      });
+                      const next = answers.filter((a) => a.questionId !== currentQ.id);
+                      next.push({
+                        questionId: currentQ.id,
+                        module: currentQ.module,
+                        value: opt.value,
+                        label: locale === 'ar' ? labelArFor(opt) : opt.labelEn,
+                      });
+                      setAnswers(next);
+                      setTimeout(() => setQIdx((i) => i + 1), 250);
                       return;
                     }
-                    if (currentQ.id === 'med_adherence' && opt.value === 1) {
+                    if (currentQ.id === 'med_adherence' && opt.value !== 0) {
                       setMissedMedIdsDraft([]);
+                      setMissedMedReasonsDraft({});
+                      setCheckinQuestions((prev) => prev.filter((q) => q.id !== 'med_missed_picker'));
                     }
                     recordAnswerAndAdvance(
                       opt.value,
@@ -830,110 +1008,6 @@ export function PatientPortal({
                     );
                   }}
                 />
-
-                {showMedPicker && (
-                  <Card className="border-[var(--danger)]/40 bg-[var(--danger)]/5 space-y-3">
-                    <div className="space-y-0.5">
-                      <div className="text-sm font-bold text-[var(--ink)]">
-                        {locale === 'ar'
-                          ? 'أي دواء بالتحديد فوتّه امبارح؟'
-                          : 'Which specific medication(s) did you miss yesterday?'}
-                      </div>
-                      <p className="text-xs text-[var(--mute)]">
-                        {locale === 'ar'
-                          ? 'اختيارك بيساعد طبيبك يتابع خطتك بدقة.'
-                          : 'Selecting the exact medication helps your doctor track your plan accurately.'}
-                      </p>
-                    </div>
-                    <div className="space-y-2">
-                      {dueYesterday.map((m) => {
-                        const eff = resolveEffectiveMedicationForDate(m, yesterdayId);
-                        const checked = missedMedIdsDraft.includes(m.id);
-                        return (
-                          <div
-                            key={m.id}
-                            className={`p-3 rounded-[12px] border space-y-2 ${
-                              checked
-                                ? 'border-[var(--danger)] bg-[var(--surface)]'
-                                : 'border-[var(--line)] bg-[var(--surface)]/80'
-                            }`}
-                          >
-                            <label className="flex items-center justify-between gap-2 cursor-pointer">
-                              <div className="flex items-center gap-2.5">
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() =>
-                                    setMissedMedIdsDraft((prev) =>
-                                      prev.includes(m.id)
-                                        ? prev.filter((id) => id !== m.id)
-                                        : [...prev, m.id]
-                                    )
-                                  }
-                                />
-                                <div>
-                                  <div className="text-sm font-semibold">{m.name}</div>
-                                  <div className="text-[11px] font-code text-[var(--mute)]">
-                                    {formatDose(
-                                      eff.effectiveDoseAmount,
-                                      eff.effectiveDoseUnit,
-                                      locale
-                                    )}
-                                    {eff.state === 'tapering'
-                                      ? locale === 'ar'
-                                        ? ' · تخفيف تدريجي'
-                                        : ' · tapering'
-                                      : ''}
-                                  </div>
-                                </div>
-                              </div>
-                            </label>
-                            {checked && (
-                              <div className="flex flex-wrap gap-1.5 pt-1">
-                                {(
-                                  [
-                                    'forgot',
-                                    'side_effects',
-                                    'ran_out',
-                                    'felt_better',
-                                    'cost',
-                                    'other',
-                                  ] as MedicationMissedReason[]
-                                ).map((r) => (
-                                  <button
-                                    key={r}
-                                    type="button"
-                                    onClick={() =>
-                                      setMissedMedReasonsDraft((prev) => ({
-                                        ...prev,
-                                        [m.id]: r,
-                                      }))
-                                    }
-                                    className={`text-[11px] px-2.5 py-1 rounded-[8px] border cursor-pointer ${
-                                      (missedMedReasonsDraft[m.id] || 'forgot') === r
-                                        ? 'bg-[var(--danger)] text-white border-[var(--danger)]'
-                                        : 'bg-[var(--bg)] border-[var(--line)] text-[var(--ink-2)]'
-                                    }`}
-                                  >
-                                    {MISSED_REASON_LABELS[r][locale]}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <Button
-                      variant="primary"
-                      className="w-full"
-                      disabled={missedMedIdsDraft.length === 0}
-                      onClick={() => setQIdx((i) => Math.min(total - 1, i + 1))}
-                    >
-                      {t(locale, 'next')}
-                    </Button>
-                  </Card>
-                )}
               </div>
             );
           })()}
@@ -1053,11 +1127,26 @@ export function PatientPortal({
             <p className="text-[17px] text-[var(--ink-2)] leading-relaxed">{checkinReflection}</p>
           )}
         </div>
-        {checkinWasOrange && (
-          <Card className="bg-[var(--sky-soft)]/55 border-[var(--sky)]/30 text-sm text-[var(--ink)]">
-            {t(locale, 'S17_orangeSoft')}
-          </Card>
-        )}
+        {checkinWasOrange && (() => {
+          const hotline = platformConfig?.mentalHealthHotline || BUNDLED_SAFETY_CONFIG[profile.country].mentalHealthHotline;
+          return (
+            <Card className="bg-[var(--sky-soft)]/55 border-[var(--sky)]/30 text-sm text-[var(--ink)] space-y-2">
+              <p>{t(locale, 'S17_orangeSoft')}</p>
+              <p className="text-xs text-[var(--ink-2)]">
+                {locale === 'ar'
+                  ? 'لو محتاج تتكلم مع حد فورًا، خط الدعم النفسي متاح 24/7:'
+                  : 'If you need to talk to someone right away, the support hotline is available 24/7:'}{' '}
+                <a
+                  href={`tel:${hotline}`}
+                  className="font-code font-bold text-[var(--primary)] underline"
+                  dir="ltr"
+                >
+                  {hotline}
+                </a>
+              </p>
+            </Card>
+          );
+        })()}
         <div className="space-y-3 pt-1">
           <Button variant="primary" className="w-full" onClick={() => setSubMode('main')}>
             {t(locale, 'done')}
@@ -1151,49 +1240,113 @@ export function PatientPortal({
           )}
         </div>
 
-        {/* S19 Inline Concern Clarification */}
+        {/* S19 Graded Inline Concern Clarification */}
         {pendingClarification && (
           <Card className="mb-3 border-[var(--warm)] space-y-3">
             <p className="text-sm font-medium">
               {locale === 'ar'
                 ? byForm(
-                    'اللي بتقوله مهم، وأنا عايز أطمّن عليك. هل في أفكار إنك تأذي نفسك؟',
-                    'اللي بتقوليه مهم، وأنا عايز أطمّن عليكي. هل في أفكار إنك تأذي نفسك؟'
+                    'اللي بتقوله مهم، وأنا عايز أطمّن عليك. أي وصف أقرب لأي أفكار عن أذية النفس دلوقتي؟',
+                    'اللي بتقوليه مهم، وأنا عايز أطمّن عليكي. أي وصف أقرب لأي أفكار عن أذية النفس دلوقتي؟'
                   )
-                : 'What you shared matters, and I want to check on your safety. Are you having thoughts of hurting yourself?'}
+                : 'What you shared matters, and I want to check on your safety. Which option best describes any thoughts of hurting yourself right now?'}
             </p>
-            <div className="flex gap-2">
-              <Button
-                variant="danger"
-                className="flex-1"
-                onClick={() => {
-                  setPendingClarification(false);
-                  onTriggerSafety(
-                    raiseAlert({
-                      subject,
-                      subjectName: profile.displayName,
-                      country: profile.country,
-                      level: 3,
-                      reasons: ['Confirmed thoughts of self-harm in chat follow-up'],
-                      source: 'rules',
-                      safetyScreenShown: true,
-                      links: linksAsSubject,
-                    })
-                  );
-                }}
-              >
-                {locale === 'ar' ? 'أيوه' : 'Yes'}
-              </Button>
-              <Button
-                variant="secondary"
-                className="flex-1"
-                onClick={() => {
-                  setPendingClarification(false);
-                  handleSendChat(locale === 'ar' ? 'لأ، مفيش أفكار أذية نفس' : 'No thoughts of self-harm');
-                }}
-              >
-                {locale === 'ar' ? 'لأ' : 'No'}
-              </Button>
+            <div className="grid grid-cols-1 gap-2">
+              {SAFETY_ACTIVE_OPTIONS.map((opt) => {
+                const isRed = opt.value >= 4;
+                const isOrange = opt.value === 2 || opt.value === 3;
+                const isYellow = opt.value === 1;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={async () => {
+                      setPendingClarification(false);
+                      if (opt.value === 0) {
+                        handleSendChat(locale === 'ar' ? 'لأ، مفيش أفكار أذية نفس' : 'No active thoughts of self-harm');
+                        return;
+                      }
+                      if (isYellow) {
+                        await raiseAlert({
+                          subject,
+                          subjectName: profile.displayName,
+                          country: profile.country,
+                          level: 1,
+                          reasons: ['Chat safety check (Mild 1/4): brief thoughts, no action, in full control'],
+                          source: 'rules',
+                          safetyScreenShown: false,
+                          links: linksAsSubject,
+                        }).catch(() => {});
+                        handleSendChat(
+                          locale === 'ar'
+                            ? 'أفكار بسيطة عابرة من غير أي فعل أو نية وأنا مسيطر عليها تمامًا'
+                            : 'I had brief thoughts with no urge or action, and I feel fully in control'
+                        );
+                        showToast(
+                          locale === 'ar'
+                            ? 'شكرًا لصراحتك. اتسجّلت بهدوء لطبيبك للمتابعة بدون إزعاج للأهل.'
+                            : 'Thank you for being honest. Noted quietly for your doctor — no alert sent to family.'
+                        );
+                        return;
+                      }
+                      if (isOrange) {
+                        await raiseAlert({
+                          subject,
+                          subjectName: profile.displayName,
+                          country: profile.country,
+                          level: 2,
+                          reasons: [
+                            opt.value === 3
+                              ? 'Chat safety check (Strong 3/4): hard to control or thinking about how — urgent doctor review'
+                              : 'Chat safety check (Moderate 2/4): no plan or action, able to stay safe',
+                          ],
+                          source: 'rules',
+                          safetyScreenShown: false,
+                          links: linksAsSubject,
+                        }).catch(() => {});
+                        handleSendChat(
+                          opt.value === 3
+                            ? locale === 'ar'
+                              ? 'أفكار قوية وصعب أسيطر عليها، بس محتاج دعم دلوقتي'
+                              : 'I am having strong thoughts that feel hard to control, and I need support'
+                            : locale === 'ar'
+                            ? 'أفكار متوسطة بدون خطة أو فعل وقادر أحمي نفسي'
+                            : 'I have moderate thoughts without any plan or action, and I can stay safe'
+                        );
+                        showToast(
+                          locale === 'ar'
+                            ? 'شكرًا إنك شاركت. بلغنا دكتورك للمتابعة، وخط الدعم وزرار المساعدة فوق دايمًا متاحين.'
+                            : 'Thank you for sharing. Your doctor has been notified — no family alert was sent, and support is always above.'
+                        );
+                        return;
+                      }
+                      onTriggerSafety(
+                        raiseAlert({
+                          subject,
+                          subjectName: profile.displayName,
+                          country: profile.country,
+                          level: 3,
+                          reasons: ['Chat safety check (Severe 4/4): cannot control thoughts, intent, plan, or imminent risk'],
+                          source: 'rules',
+                          safetyScreenShown: true,
+                          links: linksAsSubject,
+                        })
+                      );
+                    }}
+                    className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-[12px] border text-start text-sm font-medium transition-colors cursor-pointer ${
+                      isRed
+                        ? 'border-[var(--danger)]/40 bg-[var(--danger)]/10 text-[var(--danger)] hover:bg-[var(--danger)]/15'
+                        : isOrange
+                        ? 'border-[var(--risk-orange)]/40 bg-[var(--risk-orange)]/10 text-[var(--ink)] hover:bg-[var(--risk-orange)]/15'
+                        : isYellow
+                        ? 'border-[var(--risk-yellow)]/40 bg-[var(--risk-yellow)]/10 text-[var(--ink)] hover:bg-[var(--risk-yellow)]/15'
+                        : 'border-[var(--line)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--primary)]/50'
+                    }`}
+                  >
+                    {locale === 'ar' ? labelArFor(opt) : opt.labelEn}
+                  </button>
+                );
+              })}
             </div>
           </Card>
         )}
@@ -2610,6 +2763,20 @@ export function PatientPortal({
                   locale={locale}
                   medications={medications}
                   medicationLogs={medicationLogs}
+                  onSaveEntries={async (entries) => {
+                    await upsertMedicationLogEntries({
+                      subjectUid: subject.uid,
+                      dateId: localDateId(),
+                      entries,
+                      source: 'home',
+                    });
+                    showToast(
+                      locale === 'ar'
+                        ? 'تم تسجيل جميع أدوية اليوم كمأخوذة ✓'
+                        : 'All medications logged as taken for today ✓'
+                    );
+                    await loadMedicationsData();
+                  }}
                   onSaveEntry={async (entry) => {
                     await upsertMedicationLogEntries({
                       subjectUid: subject.uid,

@@ -494,7 +494,7 @@ export async function runCron(ctx: Ctx, now = new Date()): Promise<CronReport> {
             : n.bodyEn
           : lang === 'ar'
             ? 'التنبيه لسه من غير تأكيد استلام. افتح اطمّن.'
-            : 'This alert is still unacknowledged. Open Itmen.',
+            : 'This alert is still unacknowledged. Open Etamman.',
     };
     await deliver(ctx, d.ref, rec, built, {
       channels: CH_ALL,

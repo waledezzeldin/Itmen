@@ -52,13 +52,17 @@ describe('questionBank.selectQuestions', () => {
     assert.ok(dep >= 2 && anx >= 2, `rotation was ${seen.join(',')}`);
   });
 
-  it('asks the safety step after 2 low-mood days, and step 2 only after a yes', () => {
+  it('always includes the graded safety check in daily check-ins and triggers step 2 for any passive level >= 1', () => {
+    const calm = [makeCheckin(7, 8)];
+    assert.ok(selectQuestions(['mood'], calm).some((q) => q.id === 'safety_passive'));
     const low = [makeCheckin(7, 2), makeCheckin(7, 4)];
     assert.equal(safetyTrigger(['mood'], low), 'low_mood_2_days');
     assert.ok(selectQuestions(['mood'], low).some((q) => q.id === 'safety_passive'));
     assert.equal(nextSafetyStep('safety_passive', 1)?.id, 'safety_active');
+    assert.equal(nextSafetyStep('safety_passive', 2)?.id, 'safety_active');
+    assert.equal(nextSafetyStep('safety_passive', 3)?.id, 'safety_active');
     assert.equal(nextSafetyStep('safety_passive', 0), null);
-    assert.equal(safetyTrigger(['mood'], [makeCheckin(7, 8)]), null);
+    assert.equal(safetyTrigger(['mood'], calm), null);
   });
 
   it('uses same-day phrasing and options for daily enjoyment and anxiety indicators', () => {
