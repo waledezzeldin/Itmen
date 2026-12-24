@@ -201,14 +201,16 @@ async function notify(
     ...(p.level ? { level: p.level } : {}),
     requiresAck: !!p.requiresAck,
     attempts: 0,
-    nextAttemptAt: null,
+    nextAttemptAt: p.requiresAck ? new Date(Date.now() + RESEND_MINUTES * 60_000).toISOString() : null,
     deliveries: [],
     createdAt: FieldValue.serverTimestamp(),
   };
   try {
     await ref.create(doc);
   } catch (err) {
-    if ((err as { code?: number }).code === 6) return null; // ALREADY_EXISTS
+    if ((err as { code?: number }).code === 6) {
+      return ((await ref.get()).data() as AppNotification | undefined)?.deliveries ?? [];
+    }
     throw err;
   }
   if (!p.channels.push && !p.channels.sms && !p.channels.whatsapp) return [];
@@ -283,6 +285,22 @@ export async function dispatchAlert(ctx: Ctx, callerUid: string, subjectUid: str
       const rec = await loadRecipient(ctx, link.memberUid, link.memberName);
       if (!rec) continue;
       if (!isNotificationKindEnabled(rec.notificationPrefs, 'safety_alert_relative', rec.reminderEnabled)) continue;
+      try {
+        await ctx.db.doc(`relativeAlerts/${alertId}_${rec.uid}`).create({
+          subjectUid,
+          subjectName: subject.displayName.slice(0, 80),
+          relativeUid: rec.uid,
+          alertId,
+          country: subject.country,
+          emergencyNumber,
+          status: 'sent',
+          calledAndOk: false,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      } catch (err) {
+        if ((err as { code?: number }).code !== 6) throw err;
+      }
       recipients++;
       const d = await notify(ctx, {
         id: `alert_${alertId}_${rec.uid}`,
@@ -305,6 +323,12 @@ export async function dispatchAlert(ctx: Ctx, callerUid: string, subjectUid: str
   // Honest delivery record on the alert (same field and shape the rules allow).
   await alertSnap.ref.update({ deliveries: summary.slice(0, 10).map((s) => s.slice(0, 120)) }).catch(() => {});
   return { ok: true, deliveredCount: delivered, inAppOnlyCount: inAppOnly, recipientCount: recipients };
+}
+
+export async function dispatchPendingAlert(ctx: Ctx, callerUid: string, subjectUid: string, alertId: string) {
+  const result = await dispatchAlert(ctx, callerUid, subjectUid, alertId);
+  await ctx.db.doc(`pendingRiskAlerts/${alertId}`).delete().catch(() => {});
+  return result;
 }
 
 // ─── Other events ────────────────────────────────────────────────────────────
@@ -464,6 +488,22 @@ async function isAcknowledged(ctx: Ctx, n: AppNotification): Promise<boolean> {
 
 export async function runCron(ctx: Ctx, now = new Date()): Promise<CronReport> {
   const report: CronReport = { resent: 0, stopped: 0, reportRequests: 0, reminders: 0 };
+
+  // Clinical writes and this queue are committed together. Retry even when the
+  // browser closed or disconnected before requesting initial delivery.
+  const pending = await ctx.db.collection('pendingRiskAlerts').limit(50).get();
+  for (const item of pending.docs) {
+    const { callerUid, subjectUid } = item.data();
+    try {
+      await dispatchPendingAlert(ctx, callerUid, subjectUid, item.id);
+    } catch (err) {
+      if (err instanceof NotifyError && (err.status === 403 || err.status === 404)) {
+        await item.ref.delete();
+      } else {
+        console.error('[notify] pending clinical alert delivery failed');
+      }
+    }
+  }
 
   // 1. Re-send unacknowledged red notifications.
   const due = await ctx.db.collection('notifications').where('nextAttemptAt', '<=', now.toISOString()).limit(100).get();

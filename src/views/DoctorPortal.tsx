@@ -95,7 +95,7 @@ import {
   QuestionnaireTrendChart,
 } from '../components/DoctorTrendCharts';
 import { isModuleSelectable, MODULE_CATALOGUE } from '../shared/questionBank';
-import { assessRiskRules, safetySeverityLabel, stabilityBandForScore } from '../shared/riskEngine';
+import { safetySeverityLabel, stabilityBandForScore } from '../shared/riskEngine';
 import { acknowledgeNotificationsForAlert, notifyEvent } from '../lib/notifications';
 import { generatePreVisitSummary } from '../lib/agentClient';
 import { DoctorMedicationsPanel } from '../components/DoctorMedicationsPanel';
@@ -503,23 +503,10 @@ export function DoctorPortal({
                 <h1 className="text-2xl font-bold">{subj.displayName}</h1>
                 <RiskBadge level={subj.currentRiskLevel} locale={locale} />
                 {(() => {
-                  const latest = checkins[0];
-                  if (!latest) return null;
-                  const computed =
-                    typeof latest.scores.stabilityScore === 'number'
-                      ? {
-                          score: latest.scores.stabilityScore,
-                          band: latest.scores.stabilityBand ?? stabilityBandForScore(latest.scores.stabilityScore),
-                        }
-                      : (() => {
-                          const r = assessRiskRules({
-                            scores: latest.scores,
-                            freeText: latest.freeText,
-                            recentCheckins: checkins.slice(1),
-                          });
-                          return { score: r.stabilityScore, band: r.stabilityBand };
-                        })();
-                  return <StabilityBadge score={computed.score} band={computed.band} locale={locale} />;
+                  const scores = checkins[0]?.scores;
+                  if (typeof scores?.stabilityScore !== 'number') return null;
+                  return <StabilityBadge score={scores.stabilityScore}
+                    band={scores.stabilityBand ?? stabilityBandForScore(scores.stabilityScore)} locale={locale} />;
                 })()}
                 <span className="text-xs font-medium px-2.5 py-0.5 rounded-[8px] bg-[var(--primary-soft)] text-[var(--primary)]">
                   {getDoctorRoleLabel(resolveDoctorRole(activeRow.link), locale)}
@@ -598,26 +585,19 @@ export function DoctorPortal({
                   {locale === 'ar' ? 'سجل الإجابات اليومية' : 'Daily Check-in Log'}
                 </h3>
                 <div className="divide-y divide-[var(--line)]">
-                  {checkins.slice(0, 10).map((c, idx) => {
-                    const fallback =
-                      typeof c.scores.stabilityScore === 'number' && c.scores.safetySeverity !== undefined
-                        ? null
-                        : assessRiskRules({
-                            scores: c.scores,
-                            freeText: c.freeText,
-                            recentCheckins: checkins.slice(idx + 1),
-                          });
-                    const stabilityScore = c.scores.stabilityScore ?? fallback?.stabilityScore ?? 100;
-                    const stabilityBand =
-                      c.scores.stabilityBand ?? fallback?.stabilityBand ?? stabilityBandForScore(stabilityScore);
-                    const safetySev = c.scores.safetySeverity ?? fallback?.safetySeverity ?? 0;
+                  {checkins.slice(0, 10).map((c) => {
+                    const stabilityScore = c.scores.stabilityScore;
+                    const safetySev = c.scores.safetySeverity ?? 0;
                     return (
                       <div key={c.date} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div className="space-y-1">
                           <div className="flex items-center gap-2 text-sm flex-wrap">
                             <span className="font-code font-semibold tabular-nums">{c.date}</span>
                             <RiskBadge level={c.riskLevel} locale={locale} />
-                            <StabilityBadge score={stabilityScore} band={stabilityBand} locale={locale} />
+                            {typeof stabilityScore === 'number' && (
+                              <StabilityBadge score={stabilityScore}
+                                band={c.scores.stabilityBand ?? stabilityBandForScore(stabilityScore)} locale={locale} />
+                            )}
                             {safetySev >= 1 && (
                               <span
                                 className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${
@@ -842,8 +822,8 @@ export function DoctorPortal({
                 </h2>
                 <p className="text-xs text-[var(--mute)]">
                   {locale === 'ar'
-                    ? 'بيانات منزوعة الهوية · يقارن كلام المستخدم بتقرير القريب والأدوية مع ذكر التواريخ'
-                    : 'De-identified synthesis · Highlights self-report vs. relative observations, missed meds & taper status'}
+                    ? 'تُنقَّح البيانات قبل إرسالها للذكاء الاصطناعي · يقارن الملخص المتابعة بتقرير القريب وسجلات الأدوية'
+                    : 'Data is redacted before AI processing. The summary compares check-ins, relative observations, and medication records.'}
                 </p>
               </div>
               <Button
@@ -853,19 +833,9 @@ export function DoctorPortal({
                   setGeneratingSummary(true);
                   setSummaryError('');
                   try {
-                    const res = await generatePreVisitSummary({
-                      locale,
-                      checkins,
-                      relativeReports: relReports,
-                      alerts,
-                      protocolIds: subj.protocolIds,
-                      medications,
-                      medicationLogs,
-                      questionnaires,
-                      knownNames: [subj.displayName, ...relReports.map((r) => r.relativeName)],
-                    });
+                    const res = await generatePreVisitSummary({ locale, subjectUid: subj.uid });
                     await savePreVisitSummary(subj.uid, {
-                      period: `Last ${checkins.length} check-ins`,
+                      period: `Last ${res.checkinCount} check-ins`,
                       text: res.text,
                       trendSummary: res.trendSummary,
                       discrepancies: res.discrepancies,
@@ -1321,7 +1291,7 @@ export function DoctorPortal({
                 onClick={async () => {
                   setSeedingDemo(true);
                   try {
-                    await seedCompetitionDemoPersonas(profile.uid, profile.displayName);
+                    await seedCompetitionDemoPersonas();
                     await onReload();
                   } finally {
                     setSeedingDemo(false);

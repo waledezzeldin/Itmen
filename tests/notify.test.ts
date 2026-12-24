@@ -1,5 +1,9 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import type { Express } from 'express';
+import type { AIProvider } from '../server/ai/index.ts';
+import type { getAdmin } from '../server/notify/admin.ts';
+import { registerRiskRoutes } from '../server/risk/routes.ts';
 import { buildMessage, type Person } from '../server/notify/messages.ts';
 import { channelConfig, isE164, sendSms } from '../server/notify/channels.ts';
 import { dispatchAlert, dispatchEvent, runCron, NotifyError, MAX_ATTEMPTS } from '../server/notify/dispatch.ts';
@@ -24,7 +28,7 @@ class FakeDb {
       path,
       async get() {
         const d = db.store.get(path);
-        return { exists: !!d, id, ref, data: () => (d ? { ...d } : undefined) };
+        return { exists: !!d, id, ref, data: () => (d ? { ...d } : undefined), get: (key: string) => d?.[key] };
       },
       async create(data: Data) {
         if (db.store.has(path)) throw Object.assign(new Error('exists'), { code: 6 });
@@ -37,6 +41,14 @@ class FakeDb {
         if (!cur) throw new Error(`no doc ${path}`);
         for (const [k, v] of Object.entries(data)) cur[k] = db.resolve(v, cur[k]);
       },
+      async set(data: Data) {
+        const out: Data = {};
+        for (const [key, value] of Object.entries(data)) out[key] = db.resolve(value, undefined);
+        db.store.set(path, out);
+      },
+      collection(name: string) {
+        return db.collection(`${path}/${name}`);
+      },
       async delete() {
         db.store.delete(path);
       },
@@ -48,7 +60,10 @@ class FakeDb {
     const filters: [string, string, any][] = [];
     let max = Infinity;
     const q: any = {
-      doc: () => db.doc(`${path}/auto${++db.auto}`),
+      doc: (id = `auto${++db.auto}`) => db.doc(`${path}/${id}`),
+      orderBy() {
+        return q;
+      },
       where(f: string, op: string, v: any) {
         filters.push([f, op, v]);
         return q;
@@ -67,16 +82,29 @@ class FakeDb {
               if (op === '==') return x === v;
               if (typeof x !== typeof v) return false;
               if (op === '<=') return x <= v;
+              if (op === '<') return x < v;
               if (op === '>=') return x >= v;
               return false;
             })
           )
           .slice(0, max)
-          .map(([p, d]) => ({ id: p.split('/').pop(), data: () => ({ ...d }), ref: db.doc(p) }));
+          .map(([p, d]) => ({ id: p.split('/').pop(), data: () => ({ ...d }), get: (key: string) => d[key], ref: db.doc(p) }));
         return { docs };
       },
     };
     return q;
+  }
+
+  async runTransaction(operation: (tx: any) => Promise<unknown>) {
+    const writes: (() => Promise<void>)[] = [];
+    const result = await operation({
+      get: (ref: any) => ref.get(),
+      set: (ref: any, data: Data) => writes.push(() => ref.set(data)),
+      create: (ref: any, data: Data) => writes.push(() => ref.create(data)),
+      update: (ref: any, data: Data) => writes.push(() => ref.update(data)),
+    });
+    for (const write of writes) await write();
+    return result;
   }
 }
 
@@ -117,6 +145,81 @@ function seed(db: FakeDb, opts: { shareWithDoctor?: boolean; alertTrusted?: bool
 }
 
 const notifs = (db: FakeDb): Data[] => [...db.store.entries()].filter(([p]) => p.startsWith('notifications/')).map(([p, d]) => ({ id: p.split('/')[1], ...d }));
+
+describe('server clinical submissions', () => {
+  function harness(db: FakeDb, ai = { available: false } as AIProvider) {
+    const handlers = new Map<string, any>();
+    const app = { post: (path: string, handle: unknown) => handlers.set(path, handle) } as unknown as Express;
+    registerRiskRoutes(app, ai, () => ({
+      db, auth: {
+        verifyIdToken: async (uid: string) => ({ uid, email_verified: true }),
+      },
+    } as unknown as NonNullable<ReturnType<typeof getAdmin>>));
+    return async (body: Data, uid?: string) => {
+      let status = 200;
+      let result: Data = {};
+      await handlers.get('/api/risk/submit')({ body, header: () => uid ? `Bearer ${uid}` : '' }, {
+        status(code: number) { status = code; return this; },
+        json(value: Data) { result = value; },
+      });
+      return { status, result };
+    };
+  }
+
+  it('saves a red check-in and queues exactly one alert when the request is repeated', async () => {
+    const db = new FakeDb();
+    const uid = seed(db);
+    const send = harness(db);
+    const body = { kind: 'checkin', requestId: 'case1',
+      answers: [{ questionId: 'safety_active', value: 4 }, { questionId: 'sleep_hours', value: 6.5 }],
+      riskLevel: 0, scores: { safetyActiveLevel: 0 } };
+    const first = await send(body, uid);
+    assert.equal(first.status, 200);
+    assert.equal(first.result.riskLevel, 3);
+    assert.equal(first.result.scores.sleepHours, 6.5);
+    const alertId = first.result.alertId;
+    assert.equal(db.store.get(`subjects/${uid}/alerts/${alertId}`)?.level, 3);
+    assert.equal(db.store.get(`subjects/${uid}`)?.currentRiskLevel, 3);
+    assert.equal(db.store.get(`pendingRiskAlerts/${alertId}`)?.subjectUid, uid);
+    assert.deepEqual(await send(body, uid), first);
+    assert.equal([...db.store.keys()].filter((key) => key.startsWith('pendingRiskAlerts/')).length, 1);
+  });
+
+  it('requires a sign-in and an active relative permission before writes', async () => {
+    const db = new FakeDb();
+    const uid = seed(db);
+    const send = harness(db);
+    assert.equal((await send({ kind: 'danger', requestId: 'case2' })).status, 401);
+    assert.equal((await send({
+      kind: 'relative', subjectUid: uid, requestId: 'case3', reportType: 'concern', chips: ['talk_death'],
+    }, 'unlinked')).status, 403);
+    assert.equal([...db.store.keys()].some((key) => key.startsWith('pendingRiskAlerts/')), false);
+  });
+
+  it('preserves deterministic risk when AI fails and lets a valid model result raise it', async () => {
+    const db = new FakeDb();
+    const uid = seed(db);
+    const broken = harness(db, { available: true, generateJson: async () => { throw new Error('unavailable'); } } as unknown as AIProvider);
+    const result = await broken({ kind: 'chat', requestId: 'case4', text: 'I feel hopeless today' }, uid);
+    assert.equal(result.result.riskLevel, 2);
+    assert.ok(result.result.messageId);
+    const working = harness(db, { available: true, generateJson: async () => ({
+      llmRiskLevel: 2, llmReason: 'Elevated concern', reply: 'I hear you.',
+    }) } as unknown as AIProvider);
+    const elevated = await working({ kind: 'chat', requestId: 'case5', text: 'Hello' }, uid);
+    assert.equal(elevated.result.riskLevel, 2);
+    assert.equal(elevated.result.replySaved, true);
+  });
+
+  it('recovers pending alert delivery without a browser request', async () => {
+    const db = new FakeDb();
+    const uid = seed(db);
+    const { result } = await harness(db)({ kind: 'danger', requestId: 'case6' }, uid);
+    await runCron({ db: db as any, auth: fakeAuth });
+    assert.ok(notifs(db).some((n) => n.alertId === result.alertId && n.kind === 'clinical_alert_doctor'));
+    assert.equal(db.store.has(`pendingRiskAlerts/${result.alertId}`), false);
+  });
+});
 
 // ─── Messages ────────────────────────────────────────────────────────────────
 

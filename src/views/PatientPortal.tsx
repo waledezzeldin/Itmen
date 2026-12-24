@@ -11,7 +11,7 @@ import { HabitsCalendar, MoodTrendChart, SleepBarsChart, WhatHelpsCard } from '.
 import { QuestionnaireFlow } from '../components/QuestionnaireFlow';
 import { UserAvatar } from '../components/UserAvatar';
 import { ProfilePhotoUploader } from '../components/ProfilePhotoUploader';
-import { raiseAlert } from '../lib/alerts';
+import { submitRisk } from '../lib/riskClient';
 import { notifyEvent } from '../lib/notifications';
 import { dueQuestionnaires, hasSelfHarmItem, QUESTIONNAIRES } from '../shared/questionnaires';
 import { QRCodeSVG } from 'qrcode.react';
@@ -41,7 +41,6 @@ import {
 } from 'lucide-react';
 import { BUNDLED_SAFETY_CONFIG, DAILY_CHAT_CAP } from '../shared/safetyConfig';
 import { labelArFor, nextSafetyStep, promptArFor, QuestionDef, SAFETY_ACTIVE_OPTIONS, selectQuestions } from '../shared/questionBank';
-import { assessRiskRules, combineRisk, scoreAssessment } from '../shared/riskEngine';
 import { evaluatePatientEntitlement } from '../shared/subscription';
 import { byForm, t } from '../shared/i18n';
 import {
@@ -67,7 +66,6 @@ import {
   QuestionnaireId,
   QuestionnaireResult,
   RelativeAlertNotice,
-  RiskLevel,
   SubjectConsent,
   SubjectRecord,
   SubscriptionPlan,
@@ -93,9 +91,7 @@ import {
 } from '../shared/careTeam';
 import {
   acceptInviteCode,
-  addChatMessage,
   confirmLinkInvite,
-  createAlertAndNotifyRelatives,
   createInviteCode,
   deleteMyAccountData,
   getInviteByCode,
@@ -108,8 +104,6 @@ import {
   listVerifiedDoctorPhotos,
   reassignDoctorRole,
   revokeLink,
-  saveDailyCheckin,
-  saveQuestionnaireResult,
   submitPatientPaymentRequest,
   todayDateId,
   updateLinkPermissions,
@@ -117,7 +111,7 @@ import {
   upsertMedicationLogEntries,
 } from '../lib/repository';
 import { PatientMedicationsCard } from '../components/PatientMedicationsCard';
-import { assessAndReplyWithAgent, fetchCheckinReflection } from '../lib/agentClient';
+import { fetchCheckinReflection } from '../lib/agentClient';
 import {
   AnswerScale,
   BackIcon,
@@ -250,7 +244,7 @@ export function PatientPortal({
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState('');
-  const [lastFailedPrompt, setLastFailedPrompt] = useState('');
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<{ text: string; messageId?: string } | null>(null);
   const [pendingClarification, setPendingClarification] = useState(false);
 
   // Circle & Invites state
@@ -419,15 +413,6 @@ export function PatientPortal({
     target();
   };
 
-  const knownNames = useMemo(
-    () => [
-      profile.displayName,
-      ...linksAsSubject.map((l) => l.memberName),
-      ...linksAsMember.map((l) => l.subjectName),
-    ],
-    [profile.displayName, linksAsSubject, linksAsMember]
-  );
-
   const hasMedicationPlan = useMemo(() => {
     const today = localDateId();
     return medications.some((m) => {
@@ -465,57 +450,32 @@ export function PatientPortal({
     });
   };
 
-  const finalizeCheckin = async (finalAnswers: CheckinAnswer[], freeText: string) => {
+  const submissionFailed = () => showToast(
+    locale === 'ar' ? 'تعذّر حفظ البيانات. جرّب تاني لما الاتصال يرجع.' : 'Could not save. Please try again when connected.'
+  );
+
+  const finalizeCheckin = async (finalAnswers: CheckinAnswer[], freeText: string, showSafetyNow = false) => {
     setSubmittingCheckin(true);
+    const pending = submitRisk(subject.uid, {
+      kind: 'checkin', answers: finalAnswers, text: freeText, missedMedicationIds: missedMedIdsDraft.slice(0, 20),
+    });
+    if (showSafetyNow) {
+      const delivery = pending.then(async ({ dispatch }) => {
+        if (!dispatch) throw new Error('Alert unavailable');
+        return dispatch;
+      });
+      onTriggerSafety(delivery);
+    }
     try {
-      const scores = scoreAssessment(finalAnswers);
+      const { scores = {}, riskLevel: finalLevel, dispatch } = await pending;
+      if (finalLevel === 3) {
+        setSubMode('main');
+        if (!showSafetyNow) onTriggerSafety(dispatch);
+      }
       const yesterdayId = addDaysToDateId(localDateId(), -1);
       const dueYesterday = medications.filter((m) => {
         const eff = resolveEffectiveMedicationForDate(m, yesterdayId);
         return eff.state === 'active' || eff.state === 'tapering';
-      });
-      if (scores.medicationTaken === false && dueYesterday.length > 0 && missedMedIdsDraft.length > 0) {
-        const missedMeds = dueYesterday.filter((m) => missedMedIdsDraft.includes(m.id));
-        scores.missedMedicationIds = missedMeds.map((m) => m.id).slice(0, 20);
-        scores.missedMedicationNames = missedMeds.map((m) => {
-          const eff = resolveEffectiveMedicationForDate(m, yesterdayId);
-          return `${m.name} ${eff.effectiveDoseAmount}${eff.effectiveDoseUnit}`;
-        }).slice(0, 20);
-      }
-
-      const rules = assessRiskRules({ scores, freeText, recentCheckins: checkins });
-      scores.stabilityScore = rules.stabilityScore;
-      scores.stabilityBand = rules.stabilityBand;
-      scores.riskScore = rules.riskScore;
-      scores.safetySeverity = rules.safetySeverity;
-
-      let llmLevel: RiskLevel = 0;
-      let llmReason = '';
-      if (freeText.trim()) {
-        const agentRes = await assessAndReplyWithAgent({
-          dialect: profile.dialect,
-          message: freeText,
-          knownNames,
-          ruleRiskLevel: rules.level,
-          mode: 'checkin_open',
-        });
-        llmLevel = agentRes.llmRiskLevel;
-        llmReason = agentRes.llmReason;
-      }
-
-      const finalLevel = combineRisk(rules.level, llmLevel);
-      const allReasons = [...rules.reasons];
-      if (llmReason && llmLevel >= 1) allReasons.push(llmReason);
-
-      await saveDailyCheckin(subject.uid, {
-        date: todayId,
-        answers: finalAnswers,
-        scores,
-        freeText: freeText.trim() || undefined,
-        riskLevel: finalLevel,
-        riskReasons: allReasons.length > 0 ? allReasons : ['Routine check-in'],
-        riskSource: llmLevel > rules.level ? 'combined' : 'rules',
-        missed: false,
       });
 
       // Persist per-medication adherence log for yesterday AND sync today's unlogged meds
@@ -564,29 +524,8 @@ export function PatientPortal({
         await loadMedicationsData();
       }
 
-      if (finalLevel >= 1) {
-        const dispatch = raiseAlert({
-          subject,
-          subjectName: profile.displayName,
-          country: profile.country,
-          level: finalLevel as 1 | 2 | 3,
-          reasons: allReasons.length > 0 ? allReasons : ['Elevated daily check-in signal'],
-          source: llmLevel > rules.level ? 'combined' : 'rules',
-          safetyScreenShown: finalLevel === 3,
-          links: linksAsSubject,
-        });
-        if (finalLevel === 3) {
-          // Show the safety screen now; delivery status fills in when the server answers.
-          setSubMode('main');
-          onTriggerSafety(dispatch);
-          dispatch.finally(() => onReload());
-          return;
-        }
-        await dispatch;
-      }
-
       await onReload();
-
+      if (finalLevel === 3) return;
       setCheckinWasOrange(finalLevel === 2);
       const refl = await fetchCheckinReflection({
         dialect: profile.dialect,
@@ -597,92 +536,45 @@ export function PatientPortal({
       });
       setCheckinReflection(refl);
       setSubMode('checkin_done');
+    } catch {
+      submissionFailed();
     } finally {
       setSubmittingCheckin(false);
     }
   };
 
-  // Send free talk chat turn
-  const handleSendChat = async (textOverride?: string, skipSaveUser = false) => {
+  const handleSendChat = async (textOverride?: string, retryMessageId?: string) => {
     const raw = (textOverride ?? chatInput).trim();
     if (!raw || chatLoading) return;
-    if (!skipSaveUser) {
+    if (!retryMessageId) {
       const todaysCount = messages.filter((m) => m.dayKey === todayId && m.role === 'user').length;
       if (todaysCount >= DAILY_CHAT_CAP) return;
     }
 
     if (!textOverride) setChatInput('');
     setChatError('');
-    setLastFailedPrompt('');
+    setLastFailedPrompt(null);
     setChatLoading(true);
     try {
-      const ruleEval = assessRiskRules({ scores: {}, freeText: raw, recentCheckins: checkins });
-      const agentRes = await assessAndReplyWithAgent({
-        dialect: profile.dialect,
-        message: raw,
-        knownNames,
-        history: messages
-          .slice(-6)
-          .map((m) => ({ role: m.role, text: m.text })),
-        ruleRiskLevel: ruleEval.level,
-        mode: 'chat',
-      });
-
-      const finalLevel = combineRisk(ruleEval.level, agentRes.llmRiskLevel);
-
-      if (!skipSaveUser) {
-        await addChatMessage(subject.uid, {
-          role: 'user',
-          text: raw,
-          riskLevel: finalLevel,
-          riskReason: agentRes.llmReason || ruleEval.reasons[0],
-          dayKey: todayId,
-        });
+      const result = await submitRisk(subject.uid, { kind: 'chat', text: raw, retryMessageId });
+      if (result.riskLevel === 3) {
+        onTriggerSafety(result.dispatch);
+        await onReload();
+        return;
       }
-
-      if (finalLevel >= 1) {
-        const dispatch = raiseAlert({
-          subject,
-          subjectName: profile.displayName,
-          country: profile.country,
-          level: finalLevel as 1 | 2 | 3,
-          reasons: [...ruleEval.reasons, ...(agentRes.llmReason ? [agentRes.llmReason] : [])],
-          source: agentRes.llmRiskLevel > ruleEval.level ? 'combined' : 'rules',
-          safetyScreenShown: finalLevel === 3,
-          links: linksAsSubject,
-        });
-        if (finalLevel === 3) {
-          onTriggerSafety(dispatch);
-          dispatch.finally(() => onReload());
-          return;
-        }
-        await dispatch;
+      if (result.needsFollowupClarification) setPendingClarification(true);
+      if (!result.replySaved) {
+        setChatError(locale === 'ar'
+          ? 'رسالتك اتحفظت، لكن رد المساعد مش متاح دلوقتي. ممكن تعيد المحاولة أو تستخدم زر المساعدة.'
+          : 'Your message was saved. The assistant reply is unavailable. You can retry or use the Help button.');
+        setLastFailedPrompt({ text: raw, messageId: result.messageId });
       }
-
-      if (agentRes.needsFollowupClarification || finalLevel === 2) {
-        setPendingClarification(true);
-      }
-
-      if (agentRes.reply && !agentRes.fallback) {
-        await addChatMessage(subject.uid, {
-          role: 'agent',
-          text: agentRes.reply,
-          riskLevel: 0,
-          dayKey: todayId,
-        });
-      } else {
-        setChatError(
-          locale === 'ar'
-            ? byForm(
-                'تعذّر وصول رد المساعد الذكي حاليًا بسبب بطء الاتصال أو خطأ مؤقت. رسالتك محفوظة ويمكنك إعادة المحاولة، ولو محتاج دعم فوري زرار «محتاج مساعدة؟» فوق دايمًا.',
-                'تعذّر وصول رد المساعد الذكي حاليًا بسبب بطء الاتصال أو خطأ مؤقت. رسالتك محفوظة ويمكنك إعادة المحاولة، ولو محتاجة دعم فوري زرار «محتاجة مساعدة؟» فوق دايمًا.'
-              )
-            : 'The assistant reply could not be loaded right now due to a temporary connection issue. Your message is saved — you can retry, or tap "Need help?" above anytime.'
-        );
-        setLastFailedPrompt(raw);
-      }
-
       await onReload();
+    } catch {
+      setChatError(locale === 'ar'
+        ? 'تعذّر تأكيد حفظ الرسالة. ممكن تعيد المحاولة أو تستخدم زر المساعدة.'
+        : 'We could not confirm your message was saved. You can retry or use the Help button.');
+      setLastFailedPrompt({ text: raw, messageId: retryMessageId });
     } finally {
       setChatLoading(false);
     }
@@ -965,7 +857,8 @@ export function PatientPortal({
                         value: opt.value,
                         label: locale === 'ar' ? labelArFor(opt) : opt.labelEn,
                       });
-                      finalizeCheckin(next, openTextDraft);
+                      setAnswers(next);
+                      void finalizeCheckin(next, openTextDraft, true);
                       return;
                     }
                     // Safety step 1 (any passive level >= 1) → ask graded step 2 next; 0 → remove any step 2 added earlier.
@@ -1091,20 +984,7 @@ export function PatientPortal({
           try {
             const total = items.reduce((a, b) => a + b, 0);
             const result = { instrument: activeQuestionnaire, date: localDateId(), items, total };
-            await saveQuestionnaireResult(subject.uid, result);
-            if (hasSelfHarmItem(result)) {
-              // Amber alert to the doctor; tomorrow's (or today's next) check-in asks the safety step.
-              await raiseAlert({
-                subject,
-                subjectName: profile.displayName,
-                country: profile.country,
-                level: 2,
-                reasons: ['PHQ-9 item 9 (thoughts of death or self-harm) above zero'],
-                source: 'rules',
-                safetyScreenShown: false,
-                links: linksAsSubject,
-              }).catch(() => {});
-            }
+            await submitRisk(subject.uid, { kind: 'questionnaire', ...result });
             await loadQuestionnaires();
             setActiveQuestionnaire(null);
             setSubMode('main');
@@ -1117,6 +997,8 @@ export function PatientPortal({
                 ? 'شكرًا، إجاباتك اتبعتت لطبيبك.'
                 : 'Thank you — your answers were saved for your doctor.'
             );
+          } catch {
+            submissionFailed();
           } finally {
             setSubmittingQuestionnaire(false);
           }
@@ -1248,7 +1130,7 @@ export function PatientPortal({
                 <Button
                   variant="secondary"
                   className="text-sm py-2 px-3 min-h-[38px]"
-                  onClick={() => handleSendChat(lastFailedPrompt, true)}
+                  onClick={() => handleSendChat(lastFailedPrompt.text, lastFailedPrompt.messageId)}
                 >
                   {locale === 'ar' ? 'إعادة المحاولة' : 'Retry reply'}
                 </Button>
@@ -1279,76 +1161,21 @@ export function PatientPortal({
                     type="button"
                     onClick={async () => {
                       setPendingClarification(false);
-                      if (opt.value === 0) {
-                        handleSendChat(locale === 'ar' ? 'لأ، مفيش أفكار أذية نفس' : 'No active thoughts of self-harm');
-                        return;
+                      const pending = submitRisk(subject.uid, { kind: 'clarification', answer: opt.value });
+                      if (isRed) {
+                        onTriggerSafety(pending.then(async ({ dispatch }) => {
+                          if (!dispatch) throw new Error('Alert unavailable');
+                          return dispatch;
+                        }));
                       }
-                      if (isYellow) {
-                        await raiseAlert({
-                          subject,
-                          subjectName: profile.displayName,
-                          country: profile.country,
-                          level: 1,
-                          reasons: ['Chat safety check (Mild 1/4): brief thoughts, no action, in full control'],
-                          source: 'rules',
-                          safetyScreenShown: false,
-                          links: linksAsSubject,
-                        }).catch(() => {});
-                        handleSendChat(
-                          locale === 'ar'
-                            ? 'أفكار بسيطة عابرة من غير أي فعل أو نية وأنا مسيطر عليها تمامًا'
-                            : 'I had brief thoughts with no urge or action, and I feel fully in control'
-                        );
-                        showToast(
-                          locale === 'ar'
-                            ? 'شكرًا لصراحتك. اتسجّلت بهدوء لطبيبك للمتابعة بدون إزعاج للأهل.'
-                            : 'Thank you for being honest. Noted quietly for your doctor — no alert sent to family.'
-                        );
-                        return;
+                      try {
+                        await pending;
+                        if (!isRed) showToast(locale === 'ar' ? 'إجابتك اتحفظت.' : 'Your answer was saved.');
+                        await onReload();
+                      } catch {
+                        setPendingClarification(true);
+                        submissionFailed();
                       }
-                      if (isOrange) {
-                        await raiseAlert({
-                          subject,
-                          subjectName: profile.displayName,
-                          country: profile.country,
-                          level: 2,
-                          reasons: [
-                            opt.value === 3
-                              ? 'Chat safety check (Strong 3/4): hard to control or thinking about how — urgent doctor review'
-                              : 'Chat safety check (Moderate 2/4): no plan or action, able to stay safe',
-                          ],
-                          source: 'rules',
-                          safetyScreenShown: false,
-                          links: linksAsSubject,
-                        }).catch(() => {});
-                        handleSendChat(
-                          opt.value === 3
-                            ? locale === 'ar'
-                              ? 'أفكار قوية وصعب أسيطر عليها، بس محتاج دعم دلوقتي'
-                              : 'I am having strong thoughts that feel hard to control, and I need support'
-                            : locale === 'ar'
-                            ? 'أفكار متوسطة بدون خطة أو فعل وقادر أحمي نفسي'
-                            : 'I have moderate thoughts without any plan or action, and I can stay safe'
-                        );
-                        showToast(
-                          locale === 'ar'
-                            ? 'شكرًا إنك شاركت. بلغنا دكتورك للمتابعة، وخط الدعم وزرار المساعدة فوق دايمًا متاحين.'
-                            : 'Thank you for sharing. Your doctor has been notified — no family alert was sent, and support is always above.'
-                        );
-                        return;
-                      }
-                      onTriggerSafety(
-                        raiseAlert({
-                          subject,
-                          subjectName: profile.displayName,
-                          country: profile.country,
-                          level: 3,
-                          reasons: ['Chat safety check (Severe 4/4): cannot control thoughts, intent, plan, or imminent risk'],
-                          source: 'rules',
-                          safetyScreenShown: true,
-                          links: linksAsSubject,
-                        })
-                      );
                     }}
                     className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-[12px] border text-start text-sm font-medium transition-colors cursor-pointer ${
                       isRed
@@ -2499,7 +2326,6 @@ export function PatientPortal({
           {homeSegment === 'supporting' ? (
             <RelativePortal
               uid={profile.uid}
-              displayName={profile.displayName}
               locale={locale}
               dialect={profile.dialect}
               country={profile.country}
@@ -2817,24 +2643,12 @@ export function PatientPortal({
                       entries: [entry],
                       source: 'home',
                     });
-                    if (
-                      entry.status === 'missed' &&
-                      (entry.missedReason === 'side_effects' || entry.isTapering)
-                    ) {
-                      await raiseAlert({
-                        subject,
-                        subjectName: profile.displayName,
-                        country: profile.country,
-                        level: 1,
-                        reasons: [
-                          entry.missedReason === 'side_effects'
-                            ? `Missed ${entry.medName} (${entry.prescribedDoseAmount}${entry.prescribedDoseUnit}) due to side effects`
-                            : `Missed tapering dose: ${entry.medName} (${entry.prescribedDoseAmount}${entry.prescribedDoseUnit})`,
-                        ],
-                        source: 'rules',
-                        safetyScreenShown: false,
-                        links: linksAsSubject,
-                      }).catch(() => {});
+                    const assessment = entry.status === 'missed'
+                      ? await submitRisk(subject.uid, {
+                          kind: 'medication', date: localDateId(), medicationId: entry.medId,
+                        }).catch(() => null)
+                      : undefined;
+                    if (assessment?.alertId) {
                       showToast(
                         locale === 'ar'
                           ? 'اتسجّلت الجرعة، وطبيبك هيشوف ده في ملفك.'
@@ -2850,6 +2664,11 @@ export function PatientPortal({
                           ? `تم تسجيل تفويت ${entry.medName}`
                           : `Logged ${entry.medName} as missed`
                       );
+                    }
+                    if (assessment === null) {
+                      showToast(locale === 'ar'
+                        ? 'الجرعة اتحفظت. تعذّر تأكيد تقييمها.'
+                        : 'Dose saved. Assessment could not be confirmed.');
                     }
                     await loadMedicationsData();
                   }}

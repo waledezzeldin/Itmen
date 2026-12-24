@@ -24,7 +24,6 @@ import {
   resolveDoctorRole,
   roundMoney,
 } from '../shared/careTeam';
-import { buildDemoPersonas } from '../shared/demoPersonas';
 import {
   AdminInvite,
   AdminMember,
@@ -73,7 +72,8 @@ import {
   UserProfile,
 } from '../shared/types';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
-import { notifyAlert, notifyEvent } from './notifications';
+import { notifyEvent } from './notifications';
+import { seedRiskDemo } from './riskClient';
 
 /**
  * Triggers server-side idempotent commission assignment when a doctor joins a patient's
@@ -333,52 +333,6 @@ export async function listCheckins(subjectUid: string, maxCount = 30): Promise<D
   }
 }
 
-export async function saveDailyCheckin(
-  subjectUid: string,
-  checkin: Omit<DailyCheckin, 'createdAt' | 'updatedAt'>
-): Promise<void> {
-  const path = `subjects/${subjectUid}/checkins/${checkin.date}`;
-  try {
-    const ref = doc(db, 'subjects', subjectUid, 'checkins', checkin.date);
-    const existing = await getDoc(ref);
-    const safeText = checkin.freeText ? checkin.freeText.slice(0, 2000) : undefined;
-    const payload = {
-      date: checkin.date,
-      answers: checkin.answers.slice(0, 10),
-      scores: checkin.scores,
-      ...(safeText ? { freeText: safeText } : {}),
-      riskLevel: checkin.riskLevel,
-      riskReasons: checkin.riskReasons.slice(0, 10),
-      riskSource: checkin.riskSource,
-      missed: checkin.missed,
-    };
-
-    if (existing.exists()) {
-      await updateDoc(ref, {
-        ...payload,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(ref, {
-        ...payload,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    await updateDoc(doc(db, 'subjects', subjectUid), {
-      currentRiskLevel: checkin.riskLevel,
-      lastCheckinDate: checkin.date,
-      ...(typeof checkin.scores.mood === 'number' ? { lastMood: checkin.scores.mood } : {}),
-      ...(typeof checkin.scores.sleepHours === 'number' ? { lastSleep: checkin.scores.sleepHours } : {}),
-      missedStreak: 0,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, path);
-  }
-}
-
 // ─── Periodic questionnaires (PHQ-9 / GAD-7) ────────────────────────────────
 export async function listQuestionnaires(subjectUid: string, maxCount = 30): Promise<QuestionnaireResult[]> {
   const path = `subjects/${subjectUid}/questionnaires`;
@@ -391,109 +345,14 @@ export async function listQuestionnaires(subjectUid: string, maxCount = 30): Pro
   }
 }
 
-export async function saveQuestionnaireResult(
-  subjectUid: string,
-  result: Omit<QuestionnaireResult, 'id' | 'createdAt'>
-): Promise<void> {
-  const id = `${result.instrument}_${result.date}`;
-  const path = `subjects/${subjectUid}/questionnaires/${id}`;
-  try {
-    await setDoc(doc(db, 'subjects', subjectUid, 'questionnaires', id), {
-      instrument: result.instrument,
-      date: result.date,
-      items: result.items.slice(0, 9),
-      total: result.total,
-      createdAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
-  }
-}
-
 export async function listChatMessages(subjectUid: string, maxCount = 50): Promise<ChatMessage[]> {
   const path = `subjects/${subjectUid}/messages`;
   try {
-    const q = query(collection(db, 'subjects', subjectUid, 'messages'), orderBy('createdAt', 'asc'), limit(maxCount));
+    const q = query(collection(db, 'subjects', subjectUid, 'messages'), orderBy('createdAt', 'desc'), limit(maxCount));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as ChatMessage) }));
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as ChatMessage) })).reverse();
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
-  }
-}
-
-export async function addChatMessage(
-  subjectUid: string,
-  msg: Omit<ChatMessage, 'id' | 'createdAt'>
-): Promise<string> {
-  const id = makeSafeId('msg');
-  const path = `subjects/${subjectUid}/messages/${id}`;
-  try {
-    await setDoc(doc(db, 'subjects', subjectUid, 'messages', id), {
-      role: msg.role,
-      text: msg.text.slice(0, 2000),
-      riskLevel: msg.riskLevel,
-      ...(msg.riskReason ? { riskReason: msg.riskReason.slice(0, 400) } : {}),
-      dayKey: msg.dayKey,
-      createdAt: serverTimestamp(),
-    });
-    return id;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
-  }
-}
-
-export async function createAlertAndNotifyRelatives(params: {
-  subjectUid: string;
-  subjectName: string;
-  country: CountryCode;
-  level: 1 | 2 | 3;
-  reasons: string[];
-  source: ClinicalAlert['source'];
-  safetyScreenShown: boolean;
-  relativesToNotify: CareLink[];
-}): Promise<string> {
-  const alertId = makeSafeId('alrt');
-  const path = `subjects/${params.subjectUid}/alerts/${alertId}`;
-  try {
-    // Delivery status is recorded by the server after it actually delivers (server/notify).
-    await setDoc(doc(db, 'subjects', params.subjectUid, 'alerts', alertId), {
-      level: params.level,
-      reasons: params.reasons.slice(0, 10),
-      source: params.source,
-      safetyScreenShown: params.safetyScreenShown,
-      deliveries: [],
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    await updateDoc(doc(db, 'subjects', params.subjectUid), {
-      currentRiskLevel: params.level,
-      updatedAt: serverTimestamp(),
-    });
-
-    if (params.level === 3 && params.relativesToNotify.length > 0) {
-      const emergencyNumber = BUNDLED_SAFETY_CONFIG[params.country].emergencyAmbulance;
-      for (const rel of params.relativesToNotify) {
-        if (rel.status === 'active' && rel.permissions.receiveAlerts) {
-          const noticeId = makeSafeId('relalrt');
-          await setDoc(doc(db, 'relativeAlerts', noticeId), {
-            subjectUid: params.subjectUid,
-            subjectName: params.subjectName.slice(0, 80),
-            relativeUid: rel.memberUid,
-            alertId,
-            country: params.country,
-            emergencyNumber,
-            status: 'sent',
-            calledAndOk: false,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
-    }
-    return alertId;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
   }
 }
 
@@ -1012,47 +871,6 @@ export async function acknowledgeRelativeAlertNotice(noticeId: string): Promise<
   }
 }
 
-export async function submitRelativeReport(
-  subjectUid: string,
-  report: Omit<RelativeReport, 'id' | 'createdAt'>
-): Promise<string> {
-  const id = makeSafeId('relrep');
-  const path = `subjects/${subjectUid}/relativeReports/${id}`;
-  try {
-    await setDoc(doc(db, 'subjects', subjectUid, 'relativeReports', id), {
-      relativeUid: report.relativeUid,
-      relativeName: report.relativeName.slice(0, 80),
-      type: report.type,
-      ...(report.appointmentId ? { appointmentId: report.appointmentId.slice(0, 128) } : {}),
-      answers: report.answers.slice(0, 12),
-      ...(report.concernChips ? { concernChips: report.concernChips.slice(0, 10) } : {}),
-      ...(report.freeText ? { freeText: report.freeText.slice(0, 2000) } : {}),
-      riskLevel: report.riskLevel,
-      riskReasons: report.riskReasons.slice(0, 10),
-      submittedAt: report.submittedAt,
-      createdAt: serverTimestamp(),
-    });
-
-    if (report.riskLevel >= 1) {
-      const alertId = makeSafeId('alrt');
-      await setDoc(doc(db, 'subjects', subjectUid, 'alerts', alertId), {
-        level: report.riskLevel as 1 | 2 | 3,
-        reasons: report.riskReasons.slice(0, 10),
-        source: 'relative_concern',
-        safetyScreenShown: false,
-        deliveries: [],
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      // Server delivers it to the patient's doctor (push / SMS for red) and records the status.
-      void notifyAlert(subjectUid, alertId, 0);
-    }
-    return id;
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
-  }
-}
-
 export async function listRelativeReports(subjectUid: string): Promise<RelativeReport[]> {
   const path = `subjects/${subjectUid}/relativeReports`;
   try {
@@ -1448,245 +1266,7 @@ export async function createClinic(
   }
 }
 
-// ─── Guarded Competition Demo Persona Seeding (Explicit User Action Only) ─────
-const DEMO_SUBCOLLECTIONS = [
-  'checkins',
-  'questionnaires',
-  'messages',
-  'alerts',
-  'appointments',
-  'relativeReports',
-  'summaries',
-  'medications',
-  'medicationLogs',
-] as const;
-
-async function clearDemoPersonaSubcollections(subjectUid: string): Promise<void> {
-  const refsToDelete = [];
-  for (const sub of DEMO_SUBCOLLECTIONS) {
-    const snap = await getDocs(query(collection(db, 'subjects', subjectUid, sub), limit(200))).catch(() => null);
-    if (!snap) continue;
-    for (const d of snap.docs) refsToDelete.push(d.ref);
-  }
-  for (let i = 0; i < refsToDelete.length; i += 400) {
-    const batch = writeBatch(db);
-    for (const ref of refsToDelete.slice(i, i + 400)) batch.delete(ref);
-    await batch.commit();
-  }
-}
-
-export async function seedCompetitionDemoPersonas(
-  doctorUid: string,
-  doctorName: string
-): Promise<void> {
-  const safeDoctorName = (doctorName || 'Doctor').trim().slice(0, 80);
-  const personas = buildDemoPersonas({ doctorUid, doctorName: safeDoctorName });
-  const existingLinks = await listMyLinksAsMember(doctorUid).catch(() => []);
-  const existingLinkIds = new Set(existingLinks.map((l) => l.id));
-
-  for (const p of personas) {
-    const subjRef = doc(db, 'subjects', p.uid);
-    const existingSubj = await getDoc(subjRef).catch(() => null);
-    const isExisting = !!existingSubj?.exists();
-
-    if (!isExisting) {
-      await setDoc(subjRef, {
-        uid: p.uid,
-        displayName: p.displayName.slice(0, 80),
-        country: p.country,
-        dialect: p.dialect,
-        protocolIds: p.protocolIds.slice(0, 10),
-        consent: {
-          ...p.consent,
-          version: CONSENT_VERSION,
-        },
-        currentRiskLevel: p.currentRiskLevel,
-        ...(p.nextAppointmentAt ? { nextAppointmentAt: p.nextAppointmentAt.slice(0, 40) } : {}),
-        lastCheckinDate: p.lastCheckinDate,
-        lastMood: p.lastMood,
-        lastSleep: p.lastSleep,
-        missedStreak: p.missedStreak,
-        isSyntheticDemo: true,
-        demoOwnerUid: doctorUid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      // Matches firestore.rules allow update keys for isDemoDoctorOwner
-      await updateDoc(subjRef, {
-        protocolIds: p.protocolIds.slice(0, 10),
-        ...(p.nextAppointmentAt ? { nextAppointmentAt: p.nextAppointmentAt.slice(0, 40) } : {}),
-        currentRiskLevel: p.currentRiskLevel,
-        lastCheckinDate: p.lastCheckinDate,
-        lastMood: p.lastMood,
-        lastSleep: p.lastSleep,
-        missedStreak: p.missedStreak,
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    const linkId = `${p.uid}_${doctorUid}_doctor`;
-    if (!existingLinkIds.has(linkId)) {
-      await setDoc(doc(db, 'links', linkId), {
-        id: linkId,
-        subjectUid: p.uid,
-        memberUid: doctorUid,
-        subjectName: p.displayName.slice(0, 80),
-        memberName: safeDoctorName,
-        type: 'doctor',
-        relation: 'doctor',
-        permissions: { receiveAlerts: true, submitReports: false, viewReportContentBySubject: false },
-        status: 'active',
-        consentVersion: CONSENT_VERSION,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      existingLinkIds.add(linkId);
-    }
-
-    // Re-seeding replaces old demo subcollections cleanly (handles immutable rules + createdAt invariance)
-    if (isExisting) {
-      await clearDemoPersonaSubcollections(p.uid);
-    }
-
-    const batch = writeBatch(db);
-
-    for (const c of p.checkins) {
-      batch.set(doc(db, 'subjects', p.uid, 'checkins', c.date), {
-        date: c.date,
-        answers: c.answers.slice(0, 10),
-        scores: c.scores,
-        ...(c.freeText ? { freeText: c.freeText.slice(0, 2000) } : {}),
-        riskLevel: c.riskLevel,
-        riskReasons: c.riskReasons.slice(0, 10),
-        riskSource: c.riskSource,
-        missed: c.missed,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    for (const qRes of p.questionnaires) {
-      const qId = qRes.id || `${qRes.instrument}_${qRes.date}`;
-      batch.set(doc(db, 'subjects', p.uid, 'questionnaires', qId), {
-        instrument: qRes.instrument,
-        date: qRes.date,
-        items: qRes.items.slice(0, 9),
-        total: qRes.total,
-        createdAt: serverTimestamp(),
-      });
-    }
-
-    for (const med of p.medications) {
-      batch.set(doc(db, 'subjects', p.uid, 'medications', med.id), {
-        id: med.id,
-        name: med.name.slice(0, 100),
-        form: med.form,
-        doseAmount: med.doseAmount,
-        doseUnit: med.doseUnit,
-        ...(med.doseLabel ? { doseLabel: med.doseLabel.slice(0, 80) } : {}),
-        frequency: med.frequency,
-        timesOfDay: med.timesOfDay.slice(0, 4),
-        ...(med.instructions ? { instructions: med.instructions.slice(0, 300) } : {}),
-        status: med.status,
-        startDate: med.startDate,
-        taperSteps: med.taperSteps.slice(0, 12),
-        ...(med.stopDate ? { stopDate: med.stopDate } : {}),
-        ...(med.stopReason ? { stopReason: med.stopReason.slice(0, 300) } : {}),
-        prescribedByUid: med.prescribedByUid,
-        prescribedByName: med.prescribedByName.slice(0, 80),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    for (const log of p.medicationLogs) {
-      batch.set(doc(db, 'subjects', p.uid, 'medicationLogs', log.date), {
-        date: log.date,
-        entries: log.entries.slice(0, 20),
-        takenCount: log.takenCount,
-        missedCount: log.missedCount,
-        skippedCount: log.skippedCount,
-        source: log.source,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    for (const al of p.alerts) {
-      const alertId = al.id || makeSafeId('alert');
-      batch.set(doc(db, 'subjects', p.uid, 'alerts', alertId), {
-        level: al.level,
-        reasons: al.reasons.slice(0, 10),
-        source: al.source,
-        safetyScreenShown: al.safetyScreenShown,
-        ...(al.ackAt ? { ackAt: al.ackAt.slice(0, 40) } : {}),
-        ...(al.ackByUid ? { ackByUid: al.ackByUid } : {}),
-        ...(al.doctorNote ? { doctorNote: al.doctorNote.slice(0, 1000) } : {}),
-        ...(al.contactCalledBack !== undefined ? { contactCalledBack: al.contactCalledBack } : {}),
-        ...(al.deliveries ? { deliveries: al.deliveries.slice(0, 10) } : {}),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    for (const rep of p.relativeReports) {
-      const repId = rep.id || makeSafeId('relrep');
-      batch.set(doc(db, 'subjects', p.uid, 'relativeReports', repId), {
-        relativeUid: rep.relativeUid,
-        relativeName: rep.relativeName.slice(0, 80),
-        type: rep.type,
-        answers: rep.answers.slice(0, 12),
-        ...(rep.concernChips ? { concernChips: rep.concernChips.slice(0, 10) } : {}),
-        ...(rep.freeText ? { freeText: rep.freeText.slice(0, 2000) } : {}),
-        riskLevel: rep.riskLevel,
-        riskReasons: rep.riskReasons.slice(0, 10),
-        submittedAt: rep.submittedAt.slice(0, 40),
-        createdAt: serverTimestamp(),
-      });
-    }
-
-    for (const msg of p.messages) {
-      batch.set(doc(db, 'subjects', p.uid, 'messages', msg.id), {
-        role: msg.role,
-        text: msg.text.slice(0, 2000),
-        riskLevel: msg.riskLevel,
-        ...(msg.riskReason ? { riskReason: msg.riskReason.slice(0, 400) } : {}),
-        dayKey: msg.dayKey,
-        createdAt: serverTimestamp(),
-      });
-    }
-
-    for (const appt of p.appointments) {
-      batch.set(doc(db, 'subjects', p.uid, 'appointments', appt.id), {
-        at: appt.at.slice(0, 40),
-        doctorUid: appt.doctorUid,
-        doctorName: appt.doctorName.slice(0, 80),
-        status: appt.status,
-        ...(appt.notes ? { notes: appt.notes.slice(0, 500) } : {}),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    for (const sum of p.summaries) {
-      batch.set(doc(db, 'subjects', p.uid, 'summaries', sum.id), {
-        period: sum.period.slice(0, 60),
-        text: sum.text.slice(0, 6000),
-        ...(sum.trendSummary ? { trendSummary: sum.trendSummary.slice(0, 1500) } : {}),
-        discrepancies: sum.discrepancies.slice(0, 10),
-        suggestedQuestions: sum.suggestedQuestions.slice(0, 10),
-        citations: sum.citations.slice(0, 20),
-        modelVersion: sum.modelVersion.slice(0, 80),
-        promptVersion: sum.promptVersion.slice(0, 40),
-        generatedAt: sum.generatedAt.slice(0, 40),
-        createdAt: serverTimestamp(),
-      });
-    }
-
-    await batch.commit();
-  }
-}
+export const seedCompetitionDemoPersonas = seedRiskDemo;
 
 // ─── Payment & Subscription Management ──────────────────────────────────────
 function addMonthsIso(baseIso: string, months: number): string {

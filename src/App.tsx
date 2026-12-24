@@ -53,7 +53,7 @@ import { SplashScreen } from './components/SplashScreen';
 import { NotificationBellButton, NotificationsPage } from './components/NotificationCenter';
 import { filterNotificationsForRole } from './shared/notificationPrefs';
 import { subscribeInbox, subscribeRelativeNotices } from './lib/notifications';
-import { raiseAlert } from './lib/alerts';
+import { reportImmediateDanger } from './lib/riskClient';
 import { Button, Card, HelpButton } from './components/ui';
 import {
   DoctorQuickOnboarding,
@@ -1307,18 +1307,7 @@ function MainApp() {
           onTriggerDanger={() => {
             // "I'm in danger" is a red trigger: alert the circle, not only show the screen.
             if (resolvedRole === 'client' && subject && user && subject.uid === user.uid) {
-              openSafety(
-                raiseAlert({
-                  subject,
-                  subjectName: profile.displayName,
-                  country: profile.country,
-                  level: 3,
-                  reasons: ['User pressed "I am in danger" in Help'],
-                  source: 'rules',
-                  safetyScreenShown: true,
-                  links: linksAsSubject,
-                })
-              );
+              openSafety(reportImmediateDanger(subject.uid));
             } else {
               openSafety();
             }

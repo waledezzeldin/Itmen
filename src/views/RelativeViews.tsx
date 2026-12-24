@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { ShieldAlert, CheckCircle2, HeartHandshake, Calendar, AlertCircle } from 'lucide-react';
 import { BUNDLED_SAFETY_CONFIG } from '../shared/safetyConfig';
 import { CONCERN_CHIPS, promptArFor, RELATIVE_PRE_SESSION_QUESTIONS } from '../shared/questionBank';
-import { assessRelativeReportRisk, combineRisk } from '../shared/riskEngine';
 import { t, byForm } from '../shared/i18n';
 import {
   CareLink,
@@ -12,15 +11,13 @@ import {
   PlatformConfig,
   RelativeAlertNotice,
   RelativeReportAnswer,
-  RiskLevel,
 } from '../shared/types';
 import {
   acknowledgeRelativeAlertNotice,
   revokeLink,
-  submitRelativeReport,
 } from '../lib/repository';
 import { acknowledgeNotificationsForAlert } from '../lib/notifications';
-import { submitRelativeConcernToAgent } from '../lib/agentClient';
+import { submitRisk } from '../lib/riskClient';
 import { BackIcon, Button, Card, CheckinProgress } from '../components/ui';
 
 const AVATAR_TONES = [
@@ -32,7 +29,6 @@ const AVATAR_TONES = [
 
 export function RelativePortal({
   uid,
-  displayName,
   locale,
   dialect,
   country,
@@ -42,7 +38,6 @@ export function RelativePortal({
   onReload,
 }: {
   uid: string;
-  displayName: string;
   locale: Locale;
   dialect: Dialect;
   country: CountryCode;
@@ -54,11 +49,14 @@ export function RelativePortal({
   const [selectedLink, setSelectedLink] = useState<CareLink | null>(null);
   const [mode, setMode] = useState<'list' | 'detail' | 'pre_session' | 'concern' | 'done'>('list');
   const [qIdx, setQIdx] = useState(0);
-  const [answers, setAnswers] = useState<RelativeReportAnswer[]>([]);
+  const [answers, setAnswers] = useState<Pick<RelativeReportAnswer, 'questionId' | 'value'>[]>([]);
   const [openNote, setOpenNote] = useState('');
   const [concernChips, setConcernChips] = useState<string[]>([]);
   const [concernText, setConcernText] = useState('');
-  const [guidanceMsg, setGuidanceMsg] = useState('');
+  const [submitError, setSubmitError] = useState('');
+  const reportFailed = () => setSubmitError(
+    locale === 'ar' ? 'تعذّر تأكيد حفظ التقرير. جرّب مرة تانية.' : 'Could not confirm the report was saved. Please try again.'
+  );
   const [concernWasRed, setConcernWasRed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -187,9 +185,7 @@ export function RelativePortal({
                       const next = answers.filter((a) => a.questionId !== currentQ.id);
                       next.push({
                         questionId: currentQ.id,
-                        label: locale === 'ar' ? promptArFor(currentQ) : currentQ.promptEn,
-                        value: locale === 'ar' ? opt.labelAr : opt.labelEn,
-                        score: opt.score,
+                        value: opt.value,
                       });
                       setAnswers(next);
                       setTimeout(() => setQIdx((i) => i + 1), 220);
@@ -225,6 +221,7 @@ export function RelativePortal({
               placeholder={locale === 'ar' ? byForm('اكتب ملاحظاتك باختصار…', 'اكتبي ملاحظاتك باختصار…') : 'Write any brief observations…'}
               className="w-full p-4 rounded-[18px] border border-[var(--line)] bg-[var(--surface)] text-[var(--ink)]"
             />
+            {submitError && <p role="alert" className="text-sm text-[var(--danger)]">{submitError}</p>}
             <Button
               variant="primary"
               className="w-full"
@@ -232,28 +229,15 @@ export function RelativePortal({
               onClick={async () => {
                 setSubmitting(true);
                 try {
-                  const evalRes = assessRelativeReportRisk({
-                    answers,
-                    freeText: openNote.trim(),
+                  setSubmitError('');
+                  const result = await submitRisk(selectedLink.subjectUid, {
+                    kind: 'relative', subjectUid: selectedLink.subjectUid,
+                    reportType: 'pre_session', answers, text: openNote.trim(),
                   });
-                  await submitRelativeReport(selectedLink.subjectUid, {
-                    relativeUid: uid,
-                    relativeName: displayName,
-                    type: 'pre_session',
-                    answers,
-                    freeText: openNote.trim() || undefined,
-                    riskLevel: evalRes.level,
-                    riskReasons: evalRes.reasons.length > 0 ? evalRes.reasons : ['Routine pre-session observer report'],
-                    submittedAt: new Date().toISOString(),
-                  });
-                  const riskLevel = evalRes.level;
-                  setGuidanceMsg(
-                    locale === 'ar'
-                      ? 'شكرًا، رأيك وصل للدكتور بأمان.'
-                      : 'Thank you, your observations were sent securely to the doctor.'
-                  );
-                  setConcernWasRed(riskLevel === 3);
+                  setConcernWasRed(result.riskLevel === 3);
                   setMode('done');
+                } catch {
+                  reportFailed();
                 } finally {
                   setSubmitting(false);
                 }
@@ -324,6 +308,7 @@ export function RelativePortal({
           </a>
         </div>
 
+        {submitError && <p role="alert" className="text-sm text-[var(--danger)]">{submitError}</p>}
         <Button
           variant="warm"
           className="w-full"
@@ -331,35 +316,15 @@ export function RelativePortal({
           onClick={async () => {
             setSubmitting(true);
             try {
-              const agentRes = await submitRelativeConcernToAgent({
-                dialect,
-                chips: concernChips,
-                text: concernText,
-                knownNames: [selectedLink.subjectName, displayName],
+              setSubmitError('');
+              const result = await submitRisk(selectedLink.subjectUid, {
+                kind: 'relative', subjectUid: selectedLink.subjectUid,
+                reportType: 'concern', dialect, chips: concernChips, text: concernText.trim(),
               });
-              const ruleEval = assessRelativeReportRisk({
-                concernChips,
-                freeText: concernText,
-              });
-              const finalRisk = combineRisk(ruleEval.level, agentRes.riskLevel as RiskLevel);
-              const reasons = [...ruleEval.reasons, ...(agentRes.reason ? [agentRes.reason] : [])];
-              await submitRelativeReport(selectedLink.subjectUid, {
-                relativeUid: uid,
-                relativeName: displayName,
-                type: 'concern',
-                answers: [],
-                concernChips,
-                freeText: concernText.trim() || undefined,
-                riskLevel: finalRisk,
-                riskReasons: reasons.length > 0 ? reasons : ['Relative concern submitted'],
-                submittedAt: new Date().toISOString(),
-              });
-              setGuidanceMsg(
-                agentRes.guidanceToRelative ||
-                  (locale === 'ar' ? 'بلاغك وصل للدكتور.' : 'Your concern has been sent to the doctor.')
-              );
-              setConcernWasRed(finalRisk === 3);
+              setConcernWasRed(result.riskLevel === 3);
               setMode('done');
+            } catch {
+              reportFailed();
             } finally {
               setSubmitting(false);
             }
@@ -386,9 +351,8 @@ export function RelativePortal({
             <CheckCircle2 className="w-8 h-8" strokeWidth={1.85} />
           </div>
           <h2 className="text-2xl font-bold">
-            {locale === 'ar' ? 'شكرًا، رسالتك وصلت للدكتور' : 'Thank you, sent to the doctor'}
+            {locale === 'ar' ? 'شكرًا، التقرير اتحفظ' : 'Thank you, your report was saved'}
           </h2>
-          {guidanceMsg && <p className="text-[16px] text-[var(--ink-2)] leading-relaxed">{guidanceMsg}</p>}
         </div>
         {concernWasRed && (
           <Card className="border-[var(--danger)]/40 space-y-2">

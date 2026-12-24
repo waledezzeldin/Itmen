@@ -926,7 +926,9 @@ service cloud.firestore {
       allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || resource.data.demoOwnerUid == request.auth.uid);
       allow create: if isValidId(subjectUid) && isVerifiedUser() && isValidSubject(incoming()) &&
         incoming().uid == subjectUid &&
-        (subjectUid == request.auth.uid || (incoming().isSyntheticDemo == true && incoming().demoOwnerUid == request.auth.uid)) &&
+        subjectUid == request.auth.uid && incoming().currentRiskLevel == 0 &&
+        incoming().get('missedStreak', 0) == 0 &&
+        !incoming().keys().hasAny(['isSyntheticDemo', 'demoOwnerUid', 'lastCheckinDate', 'lastMood', 'lastSleep']) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(subjectUid) && isVerifiedUser() && isValidSubject(incoming()) &&
@@ -934,36 +936,27 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           (isOwner(subjectUid) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'country', 'dialect', 'consent', 'currentRiskLevel', 'lastCheckinDate', 'lastMood', 'lastSleep', 'missedStreak', 'prescribingDoctorUid', 'photoUrl', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'country', 'dialect', 'consent', 'prescribingDoctorUid', 'photoUrl', 'updatedAt'])) ||
           (isDemoDoctorOwner(subjectUid) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['protocolIds', 'nextAppointmentAt', 'currentRiskLevel', 'lastCheckinDate', 'lastMood', 'lastSleep', 'missedStreak', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['protocolIds', 'nextAppointmentAt', 'updatedAt'])) ||
           (hasActiveDoctorLink(subjectUid) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['protocolIds', 'nextAppointmentAt', 'currentRiskLevel', 'updatedAt']))
+            incoming().diff(existing()).affectedKeys().hasOnly(['protocolIds', 'nextAppointmentAt', 'updatedAt']))
         );
-      allow delete: if isValidId(subjectUid) && (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid));
+      // A deleted parent could otherwise be recreated with a zero risk level.
+      allow delete: if false;
 
       match /checkins/{dateId} {
         allow get: if isValidId(dateId) && (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid) || isConsentedDoctor(subjectUid));
         allow list: if isOwner(subjectUid) || isDemoDoctorOwner(subjectUid) || isConsentedDoctor(subjectUid);
-        allow create: if isValidId(dateId) && isValidCheckin(incoming()) &&
-          (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid)) &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time;
-        allow update: if isValidId(dateId) && isValidCheckin(incoming()) &&
-          (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid)) &&
-          incoming().date == existing().date &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['answers', 'scores', 'freeText', 'riskLevel', 'riskReasons', 'riskSource', 'missed', 'updatedAt']);
-        allow delete: if isValidId(dateId) && (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid));
+        allow create: if false;
+        allow update: if false;
+        allow delete: if false;
       }
 
       match /questionnaires/{qId} {
         allow get: if isValidId(qId) && (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid) || isConsentedDoctor(subjectUid));
         allow list: if isOwner(subjectUid) || isDemoDoctorOwner(subjectUid) || isConsentedDoctor(subjectUid);
-        allow create: if isValidId(qId) && isValidQuestionnaire(incoming()) &&
-          (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid)) &&
-          incoming().createdAt == request.time;
+        allow create: if false;
         allow update: if false;
         allow delete: if isValidId(qId) && (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid));
       }
@@ -971,9 +964,7 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow get: if isValidId(messageId) && (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid) || isChatConsentedDoctor(subjectUid));
         allow list: if isOwner(subjectUid) || isDemoDoctorOwner(subjectUid) || isChatConsentedDoctor(subjectUid);
-        allow create: if isValidId(messageId) && isValidMessage(incoming()) &&
-          (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid)) &&
-          incoming().createdAt == request.time;
+        allow create: if false;
         allow update: if false;
         allow delete: if isValidId(messageId) && (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid));
       }
@@ -987,16 +978,13 @@ service cloud.firestore {
         allow list: if isDemoDoctorOwner(subjectUid) ||
           isConsentedDoctor(subjectUid) ||
           (isOwner(subjectUid) && resource.data.level == 3);
-        allow create: if isValidId(alertId) && isValidAlert(incoming()) &&
-          (isOwner(subjectUid) || isDemoDoctorOwner(subjectUid) || hasActiveRelativeLink(subjectUid)) &&
-          incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time;
+        allow create: if false;
         allow update: if isValidId(alertId) && isValidAlert(incoming()) &&
           (isDemoDoctorOwner(subjectUid) || isConsentedDoctor(subjectUid)) &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['ackAt', 'ackByUid', 'doctorNote', 'contactCalledBack', 'updatedAt']);
-        allow delete: if isValidId(alertId) && isDemoDoctorOwner(subjectUid);
+        allow delete: if false;
       }
 
       match /appointments/{appointmentId} {
@@ -1027,13 +1015,7 @@ service cloud.firestore {
         allow list: if isDemoDoctorOwner(subjectUid) ||
           hasActiveDoctorLink(subjectUid) ||
           (hasActiveRelativeLink(subjectUid) && resource.data.relativeUid == request.auth.uid);
-        allow create: if isValidId(reportId) && isValidRelativeReport(incoming()) &&
-          (
-            (incoming().relativeUid == request.auth.uid && hasActiveRelativeLink(subjectUid) &&
-              (incoming().type == 'concern' || relativeCanReport(subjectUid))) ||
-            isDemoDoctorOwner(subjectUid)
-          ) &&
-          incoming().createdAt == request.time;
+        allow create: if false;
         allow update: if false;
         allow delete: if isValidId(reportId) && isDemoDoctorOwner(subjectUid);
       }
@@ -1111,10 +1093,7 @@ service cloud.firestore {
         resource.data.relativeUid == request.auth.uid ||
         resource.data.subjectUid == request.auth.uid
       );
-      allow create: if isValidId(noticeId) && isVerifiedUser() && isValidRelativeAlertNotice(incoming()) &&
-        (incoming().subjectUid == request.auth.uid || isDemoDoctorOwner(incoming().subjectUid)) &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+      allow create: if false;
       allow update: if isValidId(noticeId) && isVerifiedUser() && isValidRelativeAlertNotice(incoming()) &&
         existing().relativeUid == request.auth.uid &&
         incoming().subjectUid == existing().subjectUid &&

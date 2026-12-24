@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { adminUnavailableReason, getAdmin } from './admin.ts';
-import { dispatchAlert, dispatchEvent, NotifyError, notifyStatus, runCron, type EventBody } from './dispatch.ts';
+import { dispatchPendingAlert, dispatchEvent, NotifyError, notifyStatus, runCron, type EventBody } from './dispatch.ts';
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const EVENT_TYPES = new Set(['appointment_scheduled', 'medication_plan_updated', 'doctor_application', 'doctor_verification_result', 'circle_joined']);
@@ -58,7 +58,7 @@ export function registerNotifyRoutes(app: Express): void {
       const { subjectUid, alertId } = req.body ?? {};
       if (!ID.test(String(subjectUid)) || !ID.test(String(alertId))) throw new NotifyError(400, 'Bad ids');
       const admin = getAdmin()!;
-      res.json(await dispatchAlert({ db: admin.db, auth: admin.auth }, uid, subjectUid, alertId));
+      res.json(await dispatchPendingAlert({ db: admin.db, auth: admin.auth }, uid, subjectUid, alertId));
     } catch (err) {
       fail(res, err);
     }
