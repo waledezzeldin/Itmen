@@ -226,7 +226,7 @@ export function SafetyScreen({
             <a
               key={rel.id}
               href={`tel:${cfg.emergencyAmbulance}`}
-              className="w-full min-h-[54px] rounded-[16px] bg-[var(--primary)] text-white font-semibold text-[16px] px-5 flex items-center justify-between hover:opacity-95"
+              className="w-full min-h-[54px] rounded-[16px] bg-[var(--primary)] text-[var(--on-primary)] font-semibold text-[16px] px-5 flex items-center justify-between hover:opacity-95"
             >
               <span className="flex items-center gap-2.5">
                 <Phone className="w-5 h-5" strokeWidth={1.75} />

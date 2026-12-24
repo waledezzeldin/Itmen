@@ -83,6 +83,7 @@ export interface UserProfile {
   suspendedAt?: string;
   suspendedBy?: string;
   theme: 'light' | 'dark';
+  photoUrl?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -97,6 +98,7 @@ export interface DoctorProfile {
   status: 'pending' | 'verified' | 'rejected';
   verifiedBy?: string;
   rejectionReason?: string;
+  photoUrl?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -199,6 +201,7 @@ export interface SubjectRecord {
   demoOwnerUid?: string;
   /** UID of the single active doctor allowed to prescribe/update medications (psychiatrist). */
   prescribingDoctorUid?: string;
+  photoUrl?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

@@ -9,8 +9,8 @@ self.addEventListener('push', (event) => {
   const title = data.title || 'Etamman — اطمّن';
   const options = {
     body: data.body || '',
-    icon: '/pwa-192x192.png?v=2',
-    badge: '/pwa-192x192.png?v=2',
+    icon: '/pwa-192x192.png?v=3',
+    badge: '/pwa-192x192.png?v=3',
     tag: data.tag || 'itmen',
     renotify: true,
     requireInteraction: !!data.urgent,

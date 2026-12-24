@@ -40,6 +40,7 @@
         "suspendedAt": { "type": "string", "maxLength": 40 },
         "suspendedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "theme": { "type": "string", "enum": ["light", "dark"] },
+        "photoUrl": { "type": "string", "minLength": 8, "maxLength": 28000, "description": "HTTPS portrait URL (<=500 chars) or compact resized JPEG/WebP data URL (<=28000 chars)" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -72,6 +73,7 @@
         "status": { "type": "string", "enum": ["pending", "verified", "rejected"] },
         "verifiedBy": { "type": "string", "maxLength": 128 },
         "rejectionReason": { "type": "string", "maxLength": 300 },
+        "photoUrl": { "type": "string", "minLength": 8, "maxLength": 28000, "description": "HTTPS portrait URL (<=500 chars) or compact resized JPEG/WebP data URL (<=28000 chars)" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -143,6 +145,7 @@
         "isSyntheticDemo": { "type": "boolean" },
         "demoOwnerUid": { "type": "string", "maxLength": 128 },
         "prescribingDoctorUid": { "type": "string", "maxLength": 128 },
+        "photoUrl": { "type": "string", "minLength": 8, "maxLength": 28000, "description": "HTTPS portrait URL (<=500 chars) or compact resized JPEG/WebP data URL (<=28000 chars)" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

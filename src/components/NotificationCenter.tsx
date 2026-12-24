@@ -24,9 +24,9 @@ import type {
 } from '../shared/types';
 import { byForm } from '../shared/i18n';
 import {
-  ALL_NOTIFICATION_KINDS,
   NOTIFICATION_CATEGORY_LABELS,
   NOTIFICATION_TYPE_META,
+  filterNotificationsForRole,
   getKindsForRole,
   isNotificationKindEnabled,
   type NotificationCategory,
@@ -158,7 +158,6 @@ export function NotificationsPage({
   const [pushState, setPushState] = useState<PushState>('unsupported');
   const [cfg, setCfg] = useState<NotifyConfig | null>(null);
   const [pushBusy, setPushBusy] = useState(false);
-  const [showAllKinds, setShowAllKinds] = useState(false);
 
   const [prefs, setPrefs] = useState<NotificationPreferences>(() => profile?.notificationPrefs ?? {});
   const [reminderEnabled, setReminderEnabled] = useState<boolean>(profile?.reminderEnabled ?? false);
@@ -179,22 +178,27 @@ export function NotificationsPage({
     getPushState().then(setPushState).catch(() => {});
   }, [uid]);
 
-  const pendingAck = useMemo(() => items.filter((n) => n.requiresAck && !n.ackAt), [items]);
-  const unreadPlain = useMemo(() => items.filter((n) => !n.readAt && !n.requiresAck), [items]);
-  const unreadTotal = useMemo(() => items.filter((n) => !n.readAt).length, [items]);
+  const roleItems = useMemo(
+    () => filterNotificationsForRole(items, loginRole, isAdmin),
+    [items, loginRole, isAdmin]
+  );
+
+  const pendingAck = useMemo(() => roleItems.filter((n) => n.requiresAck && !n.ackAt), [roleItems]);
+  const unreadPlain = useMemo(() => roleItems.filter((n) => !n.readAt && !n.requiresAck), [roleItems]);
+  const unreadTotal = useMemo(() => roleItems.filter((n) => !n.readAt).length, [roleItems]);
 
   const orderedItems = useMemo(() => {
-    const rest = items.filter((n) => !(n.requiresAck && !n.ackAt));
+    const rest = roleItems.filter((n) => !(n.requiresAck && !n.ackAt));
     const all = [...pendingAck, ...rest];
     if (filter === 'urgent') return pendingAck;
     if (filter === 'unread') return all.filter((n) => !n.readAt);
     return all;
-  }, [items, pendingAck, filter]);
+  }, [roleItems, pendingAck, filter]);
 
-  const visibleKinds = useMemo(() => {
-    if (showAllKinds) return ALL_NOTIFICATION_KINDS;
-    return getKindsForRole(loginRole, isAdmin);
-  }, [showAllKinds, loginRole, isAdmin]);
+  const visibleKinds = useMemo(
+    () => getKindsForRole(loginRole, isAdmin),
+    [loginRole, isAdmin]
+  );
 
   const groupedKinds = useMemo(() => {
     const groups = new Map<NotificationCategory, NotificationKind[]>();
@@ -224,7 +228,7 @@ export function NotificationsPage({
   };
 
   const handleMarkAllRead = async () => {
-    await markAllNotificationsRead(items);
+    await markAllNotificationsRead(roleItems);
   };
 
   const handleAck = async (n: AppNotification) => {
@@ -365,7 +369,7 @@ export function NotificationsPage({
           onClick={() => setTab('inbox')}
           className={`flex-1 min-h-[42px] px-4 rounded-[12px] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
             tab === 'inbox'
-              ? 'bg-[var(--primary)] text-white'
+              ? 'bg-[var(--primary)] text-[var(--on-primary)]'
               : 'text-[var(--ink-2)] hover:bg-[var(--bg)]'
           }`}
         >
@@ -387,7 +391,7 @@ export function NotificationsPage({
           onClick={() => setTab('settings')}
           className={`flex-1 min-h-[42px] px-4 rounded-[12px] text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
             tab === 'settings'
-              ? 'bg-[var(--primary)] text-white'
+              ? 'bg-[var(--primary)] text-[var(--on-primary)]'
               : 'text-[var(--ink-2)] hover:bg-[var(--bg)]'
           }`}
         >
@@ -403,7 +407,7 @@ export function NotificationsPage({
           <div className="flex flex-wrap items-center gap-2">
             {(
               [
-                { id: 'all', label: ar ? `الكل (${items.length})` : `All (${items.length})` },
+                { id: 'all', label: ar ? `الكل (${roleItems.length})` : `All (${roleItems.length})` },
                 {
                   id: 'urgent',
                   label: ar ? `يحتاج تأكيد (${pendingAck.length})` : `Needs ack (${pendingAck.length})`,
@@ -728,22 +732,6 @@ export function NotificationsPage({
             </Card>
           ))}
 
-          {/* Toggle to show/hide notification types from other roles */}
-          <div className="flex justify-center pt-1 pb-2">
-            <button
-              type="button"
-              onClick={() => setShowAllKinds((v) => !v)}
-              className="text-xs font-medium text-[var(--primary)] hover:underline cursor-pointer"
-            >
-              {showAllKinds
-                ? ar
-                  ? 'عرض الأنواع الخاصة بدوري فقط'
-                  : 'Show only types for my role'
-                : ar
-                  ? `عرض جميع أنواع الإشعارات (${ALL_NOTIFICATION_KINDS.length})`
-                  : `Show all notification types (${ALL_NOTIFICATION_KINDS.length})`}
-            </button>
-          </div>
         </div>
       )}
     </div>

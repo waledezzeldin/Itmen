@@ -2,75 +2,119 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg: #F4F7F6;
-  --surface: #FFFFFF;
-  --surface-tint: #FBFDFC;
-  --ink: #13252C;
-  --ink-2: #3B5058;
-  --mute: #5B7078;
-  --line: #DCE5E7;
+  /* Etamman — Warm Sand, Deep Teal & Coral-Terracotta Palette (Light) */
+  --bg: #F4EFE6;                /* warm-sand */
+  --surface: #FFFFFF;           /* surface-container-lowest */
+  --surface-warm: #FEF9F0;      /* surface */
+  --surface-tint: #F8F3EA;      /* surface-container-low */
+  --sand-card: #EAE3D5;         /* sand-card / dune linen */
+  --surface-container: #F2EDE4; /* surface-container */
+  --surface-high: #ECE8DF;      /* surface-container-high */
+  --surface-highest: #E7E2D9;   /* surface-container-highest */
 
-  /* Calm-Playful Botanical & Horizon Palette */
-  --primary: #1B7A7E;       /* Seafoam Teal */
-  --primary-soft: #DEF1EF;
-  --sage: #3F8F72;          /* Meadow Sage */
-  --sage-soft: #E0F3EB;
-  --warm: #DE8352;          /* Sunlit Apricot */
-  --warm-soft: #FCECE2;
-  --lavender: #6F68AE;      /* Twilight Lavender */
-  --lavender-soft: #ECEAF8;
-  --sky: #3D84B8;           /* Morning Sky */
-  --sky-soft: #E3F0FA;
+  --ink: #1D1C16;               /* on-background / on-surface */
+  --ink-2: #40484B;             /* on-surface-variant */
+  --mute: #555D61;              /* AA-accessible muted copy on warm sand */
+  --line: #C0C8CB;              /* outline-variant */
+  --outline: #70787C;           /* outline */
 
-  --danger: #B9442F;
-  --risk-yellow: #B7860B;
-  --risk-orange: #C8641E;
+  --primary: #003441;           /* deep teal primary */
+  --on-primary: #FFFFFF;
+  --primary-container: #0F4C5C;
+  --primary-soft: #C4EAE8;      /* secondary-container */
+  --on-primary-container: #87BBCE;
+
+  --secondary: #426464;
+  --sage: #1F6B4E;              /* success */
+  --sage-soft: #DCEEE6;
+
+  --warm: #A14528;              /* text-safe coral-terracotta accent */
+  --coral: #D97757;             /* decorative coral-terracotta */
+  --warm-soft: #F9E6DF;
+
+  --lavender: #5B5488;          /* calm muted plum-lavender */
+  --lavender-soft: #ECEAF4;
+  --sky: #0F4C5C;               /* deep sea-teal secondary accent */
+  --sky-soft: #DCE4E7;
+
+  --danger: #BA1A1A;            /* error */
+  --danger-soft: #FFDAD6;
+  --safe: #1F6B4E;              /* alias for success */
+  --safe-soft: #DCEEE6;
+  --risk-yellow: #9E5600;       /* warning */
+  --risk-orange: #A14528;       /* terracotta warning */
 }
 
 .dark {
-  --bg: #0D181C;
-  --surface: #15242A;
-  --surface-tint: #192B32;
-  --ink: #E8F0F2;
-  --ink-2: #B6C7CE;
-  --mute: #8FA4AD;
-  --line: #273A42;
+  /* Etamman — Low-Glare Evening Dark Mode */
+  --bg: #14130E;
+  --surface: #1D1C16;           /* surface-container-low */
+  --surface-warm: #14130E;
+  --surface-tint: #21201A;      /* surface-container */
+  --sand-card: #2B2A24;         /* surface-container-high */
+  --surface-container: #21201A;
+  --surface-high: #2B2A24;
+  --surface-highest: #36352F;
 
-  /* Dark-mode optically compensated calm pastels */
-  --primary: #5EC2C4;
-  --primary-soft: #18363A;
-  --sage: #6CC4A2;
-  --sage-soft: #18352C;
-  --warm: #F0A178;
-  --warm-soft: #36251D;
-  --lavender: #A69FE0;
-  --lavender-soft: #26233D;
-  --sky: #74B5E3;
-  --sky-soft: #192E3F;
+  --ink: #E7E2D9;               /* on-background / on-surface */
+  --ink-2: #C0C8CB;             /* on-surface-variant */
+  --mute: #9FA7AA;              /* AA-accessible muted copy on dark sand */
+  --line: #40484B;              /* outline-variant */
+  --outline: #8A9295;
 
-  --danger: #F08A73;
-  --risk-yellow: #E6BE5A;
-  --risk-orange: #F0A060;
+  --primary: #9ACEE1;
+  --on-primary: #003542;
+  --primary-container: #0F4C5C;
+  --primary-soft: #2C4F4E;      /* secondary-container */
+  --on-primary-container: #87BBCE;
+
+  --secondary: #A9CECC;
+  --sage: #7CCBA8;
+  --sage-soft: #1B382D;
+
+  --warm: #FFB59E;              /* tertiary */
+  --coral: #FE9876;             /* on-tertiary-container */
+  --warm-soft: #402116;
+
+  --lavender: #BFB8E8;
+  --lavender-soft: #29263D;
+  --sky: #87BBCE;
+  --sky-soft: #1A3038;
+
+  --danger: #FFB4AB;
+  --danger-soft: #4D1512;
+  --safe: #7CCBA8;              /* alias for success */
+  --safe-soft: #1B382D;
+  --risk-yellow: #F0C36B;
+  --risk-orange: #FE9876;
 }
 
 @layer base {
   html {
-    font-family: 'Readex Pro', system-ui, -apple-system, sans-serif;
+    font-family: 'Plus Jakarta Sans', 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
     background-color: var(--bg);
     color: var(--ink);
     -webkit-font-smoothing: antialiased;
+  }
+
+  html[dir='rtl'] {
+    font-family: 'IBM Plex Sans Arabic', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
 
   body {
     margin: 0;
     background-color: var(--bg);
     background-image:
-      radial-gradient(circle at 12% 8%, color-mix(in srgb, var(--primary-soft) 55%, transparent) 0%, transparent 42%),
-      radial-gradient(circle at 88% 18%, color-mix(in srgb, var(--warm-soft) 45%, transparent) 0%, transparent 38%),
-      radial-gradient(circle at 50% 92%, color-mix(in srgb, var(--lavender-soft) 40%, transparent) 0%, transparent 45%);
+      radial-gradient(circle at 12% 8%, color-mix(in srgb, var(--primary-soft) 42%, transparent) 0%, transparent 44%),
+      radial-gradient(circle at 88% 16%, color-mix(in srgb, var(--warm-soft) 48%, transparent) 0%, transparent 40%),
+      radial-gradient(circle at 50% 94%, color-mix(in srgb, var(--sand-card) 55%, transparent) 0%, transparent 48%);
     background-attachment: fixed;
     color: var(--ink);
     min-height: 100vh;
+  }
+
+  .font-editorial {
+    font-family: 'Newsreader', Georgia, serif;
   }
 
   .font-mono, .tabular-nums {
@@ -93,6 +137,106 @@
 
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Splash Screen — compositor-only calming motion (transform & opacity) */
+@keyframes etamman-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0) scale(1.03);
+  }
+}
+
+@keyframes etamman-halo-breathe {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 0.78;
+  }
+}
+
+@keyframes etamman-halo-ripple {
+  0% {
+    transform: scale(0.84);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+@keyframes etamman-orbit-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes etamman-orbit-ccw {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes etamman-aura-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -14px, 0) scale(1.08);
+  }
+}
+
+@keyframes etamman-sheen {
+  0% {
+    transform: translate3d(-120%, 0, 0);
+  }
+  45%, 100% {
+    transform: translate3d(220%, 0, 0);
+  }
+}
+
+.splash-float {
+  animation: etamman-float 8.5s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.splash-halo {
+  animation: etamman-halo-breathe 8.5s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.splash-ripple {
+  animation: etamman-halo-ripple 7.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.splash-ripple-delay {
+  animation: etamman-halo-ripple 7.8s cubic-bezier(0.16, 1, 0.3, 1) 3.9s infinite;
+}
+
+.splash-orbit-cw {
+  animation: etamman-orbit-cw 38s linear infinite;
+}
+
+.splash-orbit-ccw {
+  animation: etamman-orbit-ccw 52s linear infinite;
+}
+
+.splash-aura {
+  animation: etamman-aura-drift 20s ease-in-out infinite;
+}
+
+.splash-sheen {
+  animation: etamman-sheen 7.5s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -29,6 +29,7 @@ import {
   Users,
 } from 'lucide-react';
 import { t } from '../shared/i18n';
+import { UserAvatar } from '../components/UserAvatar';
 import {
   CareInvite,
   CareLink,
@@ -122,6 +123,7 @@ export function DoctorPortal({
   isAdmin,
   onReload,
   onUpdateProfile,
+  onPhotoChanged,
   onOpenNotifications,
   onSignOut,
 }: {
@@ -130,6 +132,7 @@ export function DoctorPortal({
   isAdmin: boolean;
   onReload: () => Promise<void>;
   onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void>;
+  onPhotoChanged?: (nextUrl: string | null) => void;
   onOpenNotifications: () => void;
   onSignOut: () => void;
 }) {
@@ -488,6 +491,13 @@ export function DoctorPortal({
             >
               <BackIcon locale={locale} />
             </button>
+            <UserAvatar
+              uid={subj.uid}
+              name={subj.displayName}
+              photoUrl={subj.photoUrl}
+              size="lg"
+              ring={subj.currentRiskLevel >= 2 ? 'coral' : 'primary'}
+            />
             <div>
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-2xl font-bold">{subj.displayName}</h1>
@@ -557,7 +567,7 @@ export function DoctorPortal({
                 type="button"
                 onClick={() => setViewTab(tb.id)}
                 className={`px-3.5 py-2 rounded-[8px] text-sm font-medium cursor-pointer whitespace-nowrap ${
-                  viewTab === tb.id ? 'bg-[var(--primary)] text-white' : 'text-[var(--ink-2)]'
+                  viewTab === tb.id ? 'bg-[var(--primary)] text-[var(--on-primary)]' : 'text-[var(--ink-2)]'
                 }`}
               >
                 {tb.label}
@@ -1271,21 +1281,30 @@ export function DoctorPortal({
   return (
     <div className="space-y-6 pb-24">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">
-            {portalSection === 'earnings'
-              ? locale === 'ar'
-                ? 'الأرباح والعمولات'
-                : 'Earnings & Settlements'
-              : portalSection === 'profile'
+        <div className="flex items-center gap-3.5 min-w-0">
+          <UserAvatar
+            uid={doctorDoc.uid}
+            name={doctorDoc.displayName}
+            photoUrl={doctorDoc.photoUrl || profile.photoUrl}
+            size="lg"
+            ring="primary"
+          />
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold">
+              {portalSection === 'earnings'
                 ? locale === 'ar'
-                  ? 'الحساب والإعدادات'
-                  : 'Profile & Settings'
-                : t(locale, 'D1_title')}
-          </h1>
-          <p className="text-sm text-[var(--mute)]">
-            د. {doctorDoc.displayName} · {doctorDoc.clinicName} · {doctorDoc.licenseNo}
-          </p>
+                  ? 'الأرباح والعمولات'
+                  : 'Earnings & Settlements'
+                : portalSection === 'profile'
+                  ? locale === 'ar'
+                    ? 'الحساب والإعدادات'
+                    : 'Profile & Settings'
+                  : t(locale, 'D1_title')}
+            </h1>
+            <p className="text-sm text-[var(--mute)] truncate">
+              د. {doctorDoc.displayName} · {doctorDoc.clinicName} · {doctorDoc.licenseNo}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -1353,6 +1372,17 @@ export function DoctorPortal({
           locale={locale}
           doctorDoc={doctorDoc}
           onUpdateProfile={onUpdateProfile}
+          onPhotoChanged={(nextUrl) => {
+            setDoctorDoc((prev) => {
+              if (!prev) return prev;
+              if (nextUrl === null) {
+                const { photoUrl: _removed, ...rest } = prev;
+                return rest;
+              }
+              return { ...prev, photoUrl: nextUrl };
+            });
+            onPhotoChanged?.(nextUrl);
+          }}
           onOpenNotifications={onOpenNotifications}
           onSignOut={onSignOut}
         />
@@ -1510,8 +1540,9 @@ export function DoctorPortal({
             {pendingDoctorLinks.map((pl) => (
               <div
                 key={pl.id}
-                className="px-3 py-1.5 rounded-[10px] border border-[var(--warm)]/40 bg-[var(--surface)] text-xs flex items-center gap-2"
+                className="ps-1.5 pe-3 py-1 rounded-full border border-[var(--warm)]/40 bg-[var(--surface)] text-xs flex items-center gap-2"
               >
+                <UserAvatar uid={pl.subjectUid} name={pl.subjectName} size="xs" ring="none" />
                 <span className="font-semibold">{pl.subjectName}</span>
                 <span className="text-[var(--mute)]">
                   · {locale === 'ar' ? 'بانتظار تأكيد المريض' : 'Awaiting confirmation'}
@@ -1537,7 +1568,7 @@ export function DoctorPortal({
               onClick={() => setRiskFilter(f.id)}
               className={`min-h-[40px] px-3.5 rounded-[10px] border text-sm font-medium tabular-nums cursor-pointer ${
                 riskFilter === f.id
-                  ? 'bg-[var(--primary)] text-white border-[var(--primary)]'
+                  ? 'bg-[var(--primary)] text-[var(--on-primary)] border-[var(--primary)]'
                   : 'bg-[var(--surface)] border-[var(--line)] text-[var(--ink-2)]'
               }`}
             >
@@ -1588,7 +1619,18 @@ export function DoctorPortal({
                     onClick={() => openPatientRecord(row)}
                     className="hover:bg-[var(--primary-soft)]/35 cursor-pointer transition-colors"
                   >
-                    <td className="py-3.5 px-4 font-semibold">{row.subject.displayName}</td>
+                    <td className="py-3.5 px-4 font-semibold">
+                      <div className="flex items-center gap-3">
+                        <UserAvatar
+                          uid={row.subject.uid}
+                          name={row.subject.displayName}
+                          photoUrl={row.subject.photoUrl}
+                          size="sm"
+                          ring={row.subject.currentRiskLevel >= 2 ? 'coral' : 'subtle'}
+                        />
+                        <span>{row.subject.displayName}</span>
+                      </div>
+                    </td>
                     <td className="py-3.5 px-4 text-xs text-[var(--primary)] font-medium whitespace-nowrap">
                       {getDoctorRoleLabel(resolveDoctorRole(row.link), locale)}
                     </td>

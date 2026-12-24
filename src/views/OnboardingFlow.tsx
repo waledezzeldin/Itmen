@@ -370,9 +370,9 @@ export function WelcomeScreen({
       <div className="max-w-3xl w-full mx-auto flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <img
-            src="/app-icon-mark.png"
+            src="/app-icon-mark.png?v=3"
             alt={t(locale, 'appName')}
-            className="w-9 h-9 rounded-full bg-white p-0.5 ring-1 ring-[var(--line)] object-contain shrink-0"
+            className="w-9 h-9 rounded-xl bg-[var(--sand-card)] ring-1 ring-[var(--line)] object-cover shrink-0"
           />
           <span className="text-xl font-bold tracking-tight text-[var(--primary)]">
             {t(locale, 'appName')}
@@ -402,9 +402,9 @@ export function WelcomeScreen({
               {locale === 'ar' ? 'دايرة رعاية يومية' : 'Your daily care circle'}
             </h1>
             <img
-              src="/app-icon-mark.png"
+              src="/app-icon-mark.png?v=3"
               alt={t(locale, 'appName')}
-              className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-white p-1 shadow-sm ring-1 ring-[var(--line)] object-contain shrink-0"
+              className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[var(--sand-card)] shadow-sm ring-1 ring-[var(--line)] object-cover shrink-0"
             />
           </div>
           <p className="text-[18px] text-[var(--ink-2)] leading-relaxed">{t(locale, 'S01_tagline')}</p>
@@ -699,7 +699,7 @@ export function WelcomeScreen({
                   }}
                   className={`py-2 px-3 rounded-[9px] text-xs font-semibold cursor-pointer transition-colors ${
                     phoneAuthMode === 'password'
-                      ? 'bg-[var(--primary)] text-white'
+                      ? 'bg-[var(--primary)] text-[var(--on-primary)]'
                       : 'text-[var(--ink-2)]'
                   }`}
                 >
@@ -717,7 +717,7 @@ export function WelcomeScreen({
                   }}
                   className={`py-2 px-3 rounded-[9px] text-xs font-semibold cursor-pointer transition-colors ${
                     phoneAuthMode === 'otp'
-                      ? 'bg-[var(--primary)] text-white'
+                      ? 'bg-[var(--primary)] text-[var(--on-primary)]'
                       : 'text-[var(--ink-2)]'
                   }`}
                 >
@@ -1939,9 +1939,9 @@ export function LinkPhoneOtpScreen({
       <div className="max-w-lg w-full mx-auto flex items-center justify-between mb-6">
         <div className="flex items-center gap-2.5">
           <img
-            src="/app-icon-mark.png"
+            src="/app-icon-mark.png?v=3"
             alt={t(locale, 'appName')}
-            className="w-8 h-8 rounded-full bg-white p-0.5 ring-1 ring-[var(--line)] object-contain shrink-0"
+            className="w-8 h-8 rounded-xl bg-[var(--sand-card)] ring-1 ring-[var(--line)] object-cover shrink-0"
           />
           <span className="text-lg font-bold text-[var(--primary)]">{t(locale, 'appName')}</span>
         </div>

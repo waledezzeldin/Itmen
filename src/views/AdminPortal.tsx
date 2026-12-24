@@ -217,6 +217,7 @@ export function AdminPortal({
   adminMember,
   isSuperAdmin = false,
   onUpdateProfile,
+  onPhotoChanged,
   onOpenNotifications,
   onSignOut,
 }: {
@@ -227,6 +228,7 @@ export function AdminPortal({
   adminMember: AdminMember | null;
   isSuperAdmin?: boolean;
   onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void>;
+  onPhotoChanged?: (nextUrl: string | null) => void;
   onOpenNotifications: () => void;
   onSignOut: () => void;
 }) {
@@ -751,7 +753,7 @@ export function AdminPortal({
                 type="button"
                 onClick={() => setTab(tb.id)}
                 className={`px-3 py-2 rounded-[8px] text-xs sm:text-sm font-medium cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                  tab === tb.id ? 'bg-[var(--primary)] text-white' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                  tab === tb.id ? 'bg-[var(--primary)] text-[var(--on-primary)]' : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
                 }`}
               >
                 <span>{tb.label}</span>
@@ -1084,7 +1086,7 @@ export function AdminPortal({
                           onClick={() => setPlanMonths(m)}
                           className={`px-3 py-1.5 rounded-[10px] border text-xs font-semibold cursor-pointer tabular-nums ${
                             planMonths === m
-                              ? 'bg-[var(--primary)] text-white border-[var(--primary)]'
+                              ? 'bg-[var(--primary)] text-[var(--on-primary)] border-[var(--primary)]'
                               : 'border-[var(--line)] bg-[var(--bg)] text-[var(--ink-2)]'
                           }`}
                         >
@@ -1794,7 +1796,7 @@ export function AdminPortal({
                                 req.status === 'pending'
                                   ? 'bg-[var(--warm-soft)] text-[var(--warm)]'
                                   : req.status === 'approved'
-                                  ? 'bg-[var(--safe-soft)] text-[var(--safe)]'
+                                  ? 'bg-[var(--sage-soft)] text-[var(--sage)]'
                                   : 'bg-[var(--danger)]/15 text-[var(--danger)]'
                               }`}
                             >
@@ -2027,7 +2029,7 @@ export function AdminPortal({
                         }}
                         className={`px-3 py-1.5 rounded-[8px] text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
                           adminCreateMode === mode.id
-                            ? 'bg-[var(--primary)] text-white'
+                            ? 'bg-[var(--primary)] text-[var(--on-primary)]'
                             : 'text-[var(--ink-2)]'
                         }`}
                       >
@@ -2532,6 +2534,7 @@ export function AdminPortal({
               adminMember={adminMember}
               isSuperAdmin={isSuperAdmin}
               onUpdateProfile={onUpdateProfile}
+              onPhotoChanged={onPhotoChanged}
               onOpenNotifications={onOpenNotifications}
               onSignOut={onSignOut}
             />

@@ -597,7 +597,7 @@ export function DoctorMedicationsPanel({
                       }
                       className={`min-h-[38px] px-3.5 rounded-[10px] border text-xs font-medium cursor-pointer ${
                         selected
-                          ? 'bg-[var(--primary)] text-white border-[var(--primary)]'
+                          ? 'bg-[var(--primary)] text-[var(--on-primary)] border-[var(--primary)]'
                           : 'bg-[var(--surface)] border-[var(--line)] text-[var(--ink-2)]'
                       }`}
                     >

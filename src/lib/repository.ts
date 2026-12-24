@@ -1126,6 +1126,28 @@ export async function listAllDoctorsForAdmin(): Promise<DoctorProfile[]> {
   }
 }
 
+export async function listVerifiedDoctorPhotos(): Promise<Record<string, string>> {
+  try {
+    const q = query(collection(db, 'doctors'), where('status', '==', 'verified'), limit(50));
+    const snap = await getDocs(q);
+    const map: Record<string, string> = {};
+    for (const d of snap.docs) {
+      const data = d.data() as DoctorProfile;
+      if (
+        typeof data.photoUrl === 'string' &&
+        (data.photoUrl.startsWith('https://') ||
+          data.photoUrl.startsWith('data:image/jpeg;base64,') ||
+          data.photoUrl.startsWith('data:image/webp;base64,'))
+      ) {
+        map[data.uid || d.id] = data.photoUrl;
+      }
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
 export async function listDoctorSignupRequestsForAdmin(): Promise<DoctorSignupRequest[]> {
   const path = 'doctorRequests';
   try {

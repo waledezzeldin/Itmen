@@ -26,27 +26,27 @@ export default defineConfig(() => {
           short_name: 'Etamman',
           description:
             'Bilingual Arabic/English AI care-circle platform connecting patients, trusted relatives, clinicians, and operations for safe daily follow-up between visits.',
-          theme_color: '#1B7A7E',
-          background_color: '#FFFFFF',
+          theme_color: '#003441',
+          background_color: '#F4EFE6',
           display: 'standalone',
           orientation: 'portrait',
           start_url: '/',
           scope: '/',
           icons: [
             {
-              src: '/pwa-192x192.png?v=2',
+              src: '/pwa-192x192.png?v=3',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png?v=2',
+              src: '/pwa-512x512.png?v=3',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png?v=2',
+              src: '/pwa-maskable-512x512.png?v=3',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -55,7 +55,7 @@ export default defineConfig(() => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff,woff2}'],
           ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, /^v$/],
           navigateFallbackDenylist: [/^\/api\//],
           // Web Push + notification click handling (public/push-sw.js).

@@ -134,7 +134,7 @@ export function DoctorTeamNotesPanel({
                 onClick={() => setCategory(c.id)}
                 className={`px-3 py-1.5 rounded-[10px] text-xs font-medium cursor-pointer border transition-colors ${
                   category === c.id
-                    ? 'bg-[var(--primary)] text-white border-[var(--primary)]'
+                    ? 'bg-[var(--primary)] text-[var(--on-primary)] border-[var(--primary)]'
                     : 'bg-[var(--bg)] text-[var(--ink-2)] border-[var(--line)] hover:border-[var(--primary)]/40'
                 }`}
               >

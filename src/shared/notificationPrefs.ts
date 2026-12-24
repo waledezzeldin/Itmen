@@ -157,20 +157,30 @@ export function sanitizeNotificationPrefs(prefs: NotificationPreferences | undef
   return clean;
 }
 
-/** Primary notification types relevant to the active role. */
+/** Primary notification types strictly relevant to the active role. */
 export function getKindsForRole(role: LoginRole | null, isAdmin = false): NotificationKind[] {
-  const set = new Set<NotificationKind>();
-  if (role === 'admin') {
-    set.add('doctor_application');
-    return Array.from(set);
+  if (role === 'admin' || (!role && isAdmin)) {
+    return ['doctor_application'];
   }
-  for (const meta of Object.values(NOTIFICATION_TYPE_META)) {
-    if (role && meta.roles.includes(role)) {
-      set.add(meta.kind);
-    }
-  }
-  if (isAdmin) {
-    set.add('doctor_application');
-  }
-  return Array.from(set);
+  if (!role) return [];
+  return ALL_NOTIFICATION_KINDS.filter((kind) => NOTIFICATION_TYPE_META[kind].roles.includes(role));
+}
+
+/** Whether a notification kind belongs to the active role's inbox and preferences. */
+export function isNotificationRelevantForRole(
+  kind: NotificationKind,
+  role: LoginRole | null,
+  isAdmin = false
+): boolean {
+  return getKindsForRole(role, isAdmin).includes(kind);
+}
+
+/** Filter a notification list to items relevant to the active user role only. */
+export function filterNotificationsForRole<T extends { kind: NotificationKind }>(
+  items: T[],
+  role: LoginRole | null,
+  isAdmin = false
+): T[] {
+  const allowed = new Set<NotificationKind>(getKindsForRole(role, isAdmin));
+  return items.filter((item) => allowed.has(item.kind));
 }

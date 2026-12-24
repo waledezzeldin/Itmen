@@ -36,6 +36,7 @@ import {
 } from '../lib/repository';
 import { notifyEvent } from '../lib/notifications';
 import { Button, Card } from './ui';
+import { UserAvatar } from './UserAvatar';
 
 type RoleFilter = 'all' | 'client' | 'doctor';
 type StatusFilter = 'all' | 'active' | 'suspended';
@@ -44,6 +45,7 @@ interface ManagedAccount {
   uid: string;
   role: 'client' | 'doctor';
   displayName: string;
+  photoUrl?: string;
   country: CountryCode;
   accountStatus: 'active' | 'suspended';
   suspendedReason?: string;
@@ -158,6 +160,7 @@ export function AdminAccountsPanel({
         uid,
         role,
         displayName: u?.displayName || d?.displayName || (locale === 'ar' ? 'مستخدم' : 'User'),
+        photoUrl: u?.photoUrl || d?.photoUrl,
         country: u?.country || d?.country || 'EG',
         accountStatus: u?.accountStatus === 'suspended' ? 'suspended' : 'active',
         suspendedReason: u?.suspendedReason,
@@ -485,7 +488,7 @@ export function AdminAccountsPanel({
                 onClick={() => setRoleFilter(opt.id)}
                 className={`px-3 py-1.5 rounded-[8px] text-xs font-medium cursor-pointer transition-colors ${
                   roleFilter === opt.id
-                    ? 'bg-[var(--primary)] text-white'
+                    ? 'bg-[var(--primary)] text-[var(--on-primary)]'
                     : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
                 }`}
               >
@@ -543,21 +546,13 @@ export function AdminAccountsPanel({
                 <div key={acc.uid} className="py-3.5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
-                      <span
-                        className={`w-10 h-10 rounded-full inline-flex items-center justify-center shrink-0 ${
-                          isSuspended
-                            ? 'bg-[var(--danger)]/10 text-[var(--danger)]'
-                            : acc.role === 'doctor'
-                              ? 'bg-[var(--sky-soft)] text-[var(--sky)]'
-                              : 'bg-[var(--primary-soft)] text-[var(--primary)]'
-                        }`}
-                      >
-                        {acc.role === 'doctor' ? (
-                          <Stethoscope className="w-5 h-5" strokeWidth={1.75} />
-                        ) : (
-                          <User className="w-5 h-5" strokeWidth={1.75} />
-                        )}
-                      </span>
+                      <UserAvatar
+                        uid={acc.uid}
+                        name={acc.displayName}
+                        photoUrl={acc.photoUrl}
+                        size="md"
+                        ring={isSuspended ? 'coral' : acc.role === 'doctor' ? 'primary' : 'subtle'}
+                      />
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-semibold text-[var(--ink)] truncate">
@@ -586,7 +581,7 @@ export function AdminAccountsPanel({
                             className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
                               isSuspended
                                 ? 'bg-[var(--danger)]/15 text-[var(--danger)]'
-                                : 'bg-[var(--safe-soft)] text-[var(--safe)]'
+                                : 'bg-[var(--sage-soft)] text-[var(--sage)]'
                             }`}
                           >
                             {isSuspended

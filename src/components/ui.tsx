@@ -16,13 +16,13 @@ export function Button({
   const base =
     'inline-flex items-center justify-center gap-2 rounded-[16px] px-5 py-3 min-h-[48px] font-medium text-[16px] transition-all duration-150 ease-[cubic-bezier(0.16,1,0.3,1)] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]';
   const styles: Record<string, string> = {
-    primary: 'bg-[var(--primary)] text-white shadow-sm shadow-[var(--primary)]/15 hover:opacity-95',
+    primary: 'bg-[var(--primary)] text-[var(--on-primary)] shadow-sm shadow-[var(--primary)]/15 hover:opacity-95',
     secondary:
       'bg-[var(--surface)] border border-[var(--line)] text-[var(--ink)] hover:border-[var(--primary)]/50 hover:bg-[var(--primary-soft)]/35',
     ghost: 'bg-transparent text-[var(--primary)] hover:bg-[var(--primary-soft)]/50',
-    danger: 'bg-[var(--danger)] text-white shadow-sm shadow-[var(--danger)]/20 hover:opacity-95',
-    warm: 'bg-[var(--warm)] text-white shadow-sm shadow-[var(--warm)]/20 hover:opacity-95',
-    lavender: 'bg-[var(--lavender)] text-white shadow-sm shadow-[var(--lavender)]/20 hover:opacity-95',
+    danger: 'bg-[var(--danger)] text-white dark:text-[#690005] shadow-sm shadow-[var(--danger)]/20 hover:opacity-95',
+    warm: 'bg-[var(--warm)] text-white dark:text-[#5E1B02] shadow-sm shadow-[var(--warm)]/20 hover:opacity-95',
+    lavender: 'bg-[var(--lavender)] text-white dark:text-[#231F3A] shadow-sm shadow-[var(--lavender)]/20 hover:opacity-95',
   };
   return (
     <button className={`${base} ${styles[variant]} ${className}`} {...props}>

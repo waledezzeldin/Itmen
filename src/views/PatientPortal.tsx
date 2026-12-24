@@ -9,6 +9,8 @@ import {
 } from 'recharts';
 import { HabitsCalendar, MoodTrendChart, SleepBarsChart, WhatHelpsCard } from '../components/PatientTrendCharts';
 import { QuestionnaireFlow } from '../components/QuestionnaireFlow';
+import { UserAvatar } from '../components/UserAvatar';
+import { ProfilePhotoUploader } from '../components/ProfilePhotoUploader';
 import { raiseAlert } from '../lib/alerts';
 import { notifyEvent } from '../lib/notifications';
 import { dueQuestionnaires, hasSelfHarmItem, QUESTIONNAIRES } from '../shared/questionnaires';
@@ -103,6 +105,7 @@ import {
   listQuestionnaires,
   listMyPayments,
   listSubscriptionPlans,
+  listVerifiedDoctorPhotos,
   reassignDoctorRole,
   revokeLink,
   saveDailyCheckin,
@@ -158,6 +161,7 @@ export function PatientPortal({
   onTriggerSafety,
   onReload,
   onUpdateProfile,
+  onPhotoChanged,
   onSignOut,
 }: {
   profile: UserProfile;
@@ -174,6 +178,7 @@ export function PatientPortal({
   onTriggerSafety: (dispatch?: Promise<AlertDispatchResult>) => void;
   onReload: () => Promise<void>;
   onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void>;
+  onPhotoChanged?: (nextUrl: string | null) => void;
   onSignOut: () => Promise<void>;
 }) {
   const locale = profile.locale;
@@ -228,6 +233,18 @@ export function PatientPortal({
   useEffect(() => {
     loadQuestionnaires();
   }, [loadQuestionnaires]);
+
+  // Verified doctors' uploaded photos (publicly readable by verified users per Firestore rules)
+  const [doctorPhotoMap, setDoctorPhotoMap] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let cancelled = false;
+    listVerifiedDoctorPhotos().then((map) => {
+      if (!cancelled) setDoctorPhotoMap(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Chat state
   const [chatInput, setChatInput] = useState('');
@@ -1603,6 +1620,13 @@ export function PatientPortal({
           >
             <BackIcon locale={locale} />
           </button>
+          <UserAvatar
+            uid={selectedPerson.memberUid}
+            name={selectedPerson.memberName}
+            photoUrl={selectedPerson.type === 'doctor' ? doctorPhotoMap[selectedPerson.memberUid] : undefined}
+            size="lg"
+            ring={selectedPerson.type === 'doctor' ? 'primary' : 'subtle'}
+          />
           <div>
             <h2 className="text-2xl font-bold">
               {selectedPerson.type === 'doctor' ? `د. ${selectedPerson.memberName}` : selectedPerson.memberName}
@@ -2452,7 +2476,7 @@ export function PatientPortal({
                 onClick={() => setHomeSegment('mine')}
                 className={`px-4 py-2 rounded-[10px] text-sm font-medium cursor-pointer ${
                   homeSegment === 'mine'
-                    ? 'bg-[var(--primary)] text-white'
+                    ? 'bg-[var(--primary)] text-[var(--on-primary)]'
                     : 'text-[var(--ink-2)]'
                 }`}
               >
@@ -2463,7 +2487,7 @@ export function PatientPortal({
                 onClick={() => setHomeSegment('supporting')}
                 className={`px-4 py-2 rounded-[10px] text-sm font-medium cursor-pointer ${
                   homeSegment === 'supporting'
-                    ? 'bg-[var(--primary)] text-white'
+                    ? 'bg-[var(--primary)] text-[var(--on-primary)]'
                     : 'text-[var(--ink-2)]'
                 }`}
               >
@@ -2613,16 +2637,25 @@ export function PatientPortal({
                       }}
                     >
                       <div className="flex items-start justify-between gap-4">
-                        <div className="space-y-1.5">
-                          <p className="text-sm font-medium text-[var(--ink-2)]">
-                            {locale === 'ar' ? `أهلًا يا ${profile.displayName}` : `Hello, ${profile.displayName}`}
-                          </p>
-                          <h2 className="text-2xl sm:text-[26px] font-bold text-balance">
-                            {doneToday ? t(locale, 'S09_doneTitle') : t(locale, 'S09_readyTitle')}
-                          </h2>
+                        <div className="flex items-start gap-3.5">
+                          <UserAvatar
+                            uid={profile.uid}
+                            name={profile.displayName}
+                            photoUrl={subject.photoUrl || profile.photoUrl}
+                            size="lg"
+                            ring={doneToday ? 'sage' : 'coral'}
+                          />
+                          <div className="space-y-1.5">
+                            <p className="text-sm font-medium text-[var(--ink-2)]">
+                              {locale === 'ar' ? `أهلًا يا ${profile.displayName}` : `Hello, ${profile.displayName}`}
+                            </p>
+                            <h2 className="text-2xl sm:text-[26px] font-bold text-balance">
+                              {doneToday ? t(locale, 'S09_doneTitle') : t(locale, 'S09_readyTitle')}
+                            </h2>
                           {!doneToday && (
                             <p className="text-sm text-[var(--ink-2)] leading-relaxed">{t(locale, 'S09_readySub')}</p>
                           )}
+                          </div>
                         </div>
 
                         <div
@@ -2943,41 +2976,37 @@ export function PatientPortal({
                           setSelectedPerson(docLink);
                           setSubMode('person_detail');
                         }}
-                        className="flex items-center gap-2.5 pe-3 ps-1.5 py-1.5 rounded-[14px] bg-[var(--sky-soft)]/70 border border-[var(--sky)]/25 text-sm font-medium text-[var(--ink)] hover:border-[var(--sky)] cursor-pointer transition-colors"
+                        className="flex items-center gap-2.5 pe-3.5 ps-1.5 py-1.5 rounded-full bg-[var(--sky-soft)]/70 border border-[var(--sky)]/25 text-sm font-medium text-[var(--ink)] hover:border-[var(--sky)] cursor-pointer transition-colors"
                       >
-                        <span className="w-7 h-7 rounded-[10px] bg-[var(--sky)] text-white flex items-center justify-center text-xs font-bold">
-                          د
-                        </span>
+                        <UserAvatar
+                          uid={docLink.memberUid}
+                          name={docLink.memberName}
+                          photoUrl={doctorPhotoMap[docLink.memberUid]}
+                          size="xs"
+                          ring="primary"
+                        />
                         <span>{docLink.memberName}</span>
                       </button>
                     ))}
-                    {activeRelatives.map((r, idx) => {
-                      const tones = [
-                        { bg: 'var(--sage-soft)', fg: 'var(--sage)' },
-                        { bg: 'var(--warm-soft)', fg: 'var(--warm)' },
-                        { bg: 'var(--lavender-soft)', fg: 'var(--lavender)' },
-                      ];
-                      const tone = tones[idx % tones.length];
-                      return (
-                        <button
-                          key={r.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedPerson(r);
-                            setSubMode('person_detail');
-                          }}
-                          className="flex items-center gap-2.5 pe-3 ps-1.5 py-1.5 rounded-[14px] bg-[var(--surface)] border border-[var(--line)] text-sm font-medium text-[var(--ink)] hover:border-[var(--primary)]/50 cursor-pointer transition-colors"
-                        >
-                          <span
-                            className="w-7 h-7 rounded-[10px] flex items-center justify-center text-xs font-bold"
-                            style={{ backgroundColor: tone.bg, color: tone.fg }}
-                          >
-                            {r.memberName.slice(0, 1)}
-                          </span>
-                          <span>{r.memberName}</span>
-                        </button>
-                      );
-                    })}
+                    {activeRelatives.map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedPerson(r);
+                          setSubMode('person_detail');
+                        }}
+                        className="flex items-center gap-2.5 pe-3.5 ps-1.5 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--line)] text-sm font-medium text-[var(--ink)] hover:border-[var(--primary)]/50 cursor-pointer transition-colors"
+                      >
+                        <UserAvatar
+                          uid={r.memberUid}
+                          name={r.memberName}
+                          size="xs"
+                          ring="subtle"
+                        />
+                        <span>{r.memberName}</span>
+                      </button>
+                    ))}
                     <button
                       type="button"
                       onClick={() =>
@@ -3013,7 +3042,7 @@ export function PatientPortal({
                   type="button"
                   onClick={() => setTrendRange(r)}
                   className={`px-3.5 py-1.5 rounded-[10px] text-sm font-medium tabular-nums cursor-pointer transition-colors ${
-                    trendRange === r ? 'bg-[var(--primary)] text-white' : 'text-[var(--ink-2)]'
+                    trendRange === r ? 'bg-[var(--primary)] text-[var(--on-primary)]' : 'text-[var(--ink-2)]'
                   }`}
                 >
                   {r} {locale === 'ar' ? 'يوم' : 'd'}
@@ -3333,6 +3362,16 @@ export function PatientPortal({
       {tab === 'settings' && (
         <div className="max-w-lg mx-auto space-y-4">
           <h2 className="text-2xl font-bold">{t(locale, 'tabSettings')}</h2>
+          <Card>
+            <ProfilePhotoUploader
+              uid={profile.uid}
+              role="client"
+              name={profile.displayName}
+              photoUrl={subject.photoUrl || profile.photoUrl || null}
+              locale={locale}
+              onPhotoChanged={(nextUrl) => onPhotoChanged?.(nextUrl)}
+            />
+          </Card>
           <Card className="space-y-4">
             <div className="flex items-center justify-between">
               <span className="font-medium">{locale === 'ar' ? 'اللغة / Language' : 'Language / اللغة'}</span>

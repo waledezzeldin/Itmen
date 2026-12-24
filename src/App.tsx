@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { Clock, Globe, LogOut, RefreshCw, ShieldAlert, Stethoscope } from 'lucide-react';
 import {
@@ -49,7 +49,9 @@ import {
   UserProfile,
 } from './shared/types';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { SplashScreen } from './components/SplashScreen';
 import { NotificationBellButton, NotificationsPage } from './components/NotificationCenter';
+import { filterNotificationsForRole } from './shared/notificationPrefs';
 import { subscribeInbox, subscribeRelativeNotices } from './lib/notifications';
 import { raiseAlert } from './lib/alerts';
 import { Button, Card, HelpButton } from './components/ui';
@@ -111,7 +113,14 @@ function MainApp() {
   const [passwordLinkedTick, setPasswordLinkedTick] = useState(0);
   const [needsGooglePhoneVerification, setNeedsGooglePhoneVerification] = useState(false);
 
-  // Safety, Help & dedicated Notifications page
+  // Safety, Help, Splash & dedicated Notifications page
+  const [showSplash, setShowSplash] = useState(true);
+  const [splashMinElapsed, setSplashMinElapsed] = useState(() =>
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  );
+  const [splashAutoExiting, setSplashAutoExiting] = useState(false);
+  const [splashAutoExited, setSplashAutoExited] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [safetyOpen, setSafetyOpen] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -137,6 +146,13 @@ function MainApp() {
     }
   }, []);
 
+  // Ensure the animated splash stays calmly visible on initial open (~3.5s)
+  useEffect(() => {
+    if (splashMinElapsed) return;
+    const timer = window.setTimeout(() => setSplashMinElapsed(true), 3500);
+    return () => window.clearTimeout(timer);
+  }, [splashMinElapsed]);
+
   const hasPhone = Boolean(user?.phoneNumber);
   const hasGoogleProvider = Boolean(
     user?.providerData?.some((p) => p.providerId === 'google.com')
@@ -152,6 +168,10 @@ function MainApp() {
 
   const isSuperAdmin = isUserSuperAdmin(user);
   const isAdmin = isSuperAdmin || adminMember?.status === 'active' || resolvedRole === 'admin';
+  const roleNotifications = useMemo(
+    () => filterNotificationsForRole(notifications, resolvedRole, isAdmin),
+    [notifications, resolvedRole, isAdmin]
+  );
 
   const handleUpdateProfile = useCallback(
     async (patch: Partial<UserProfile>) => {
@@ -195,6 +215,25 @@ function MainApp() {
     [user, profile, locale, adminMember?.displayName]
   );
 
+  const handlePhotoChanged = useCallback((nextUrl: string | null) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      if (nextUrl === null) {
+        const { photoUrl: _removed, ...rest } = prev;
+        return rest;
+      }
+      return { ...prev, photoUrl: nextUrl };
+    });
+    setSubject((prev) => {
+      if (!prev) return prev;
+      if (nextUrl === null) {
+        const { photoUrl: _removed, ...rest } = prev;
+        return rest;
+      }
+      return { ...prev, photoUrl: nextUrl };
+    });
+  }, []);
+
   // Online/offline listener
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -226,7 +265,7 @@ function MainApp() {
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', activeTheme === 'dark' ? '#0D181C' : '#1B7A7E');
+      metaTheme.setAttribute('content', activeTheme === 'dark' ? '#14130E' : '#003441');
     }
   }, [activeTheme]);
 
@@ -597,16 +636,67 @@ function MainApp() {
       ? 'عميل'
       : 'Client';
 
-  if (!authReady) {
+  const isInitialLoading =
+    Boolean(user) &&
+    !requiresPasswordSetup &&
+    loadingData &&
+    !needsGooglePhoneVerification &&
+    !pendingDoctorReq &&
+    !rejectedDoctorReq &&
+    (!resolvedRole || (resolvedRole !== 'admin' && !profile));
+
+  const holdingSignedInSplash =
+    showSplash && Boolean(user) && !requiresPasswordSetup && !splashAutoExited;
+
+  useEffect(() => {
+    if (!authReady || !holdingSignedInSplash || isInitialLoading || !splashMinElapsed) return;
+    if (splashAutoExiting) return;
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      setSplashAutoExited(true);
+      setShowSplash(false);
+      return;
+    }
+    setSplashAutoExiting(true);
+  }, [authReady, holdingSignedInSplash, isInitialLoading, splashMinElapsed, splashAutoExiting]);
+
+  useEffect(() => {
+    if (!splashAutoExiting || splashAutoExited) return;
+    const timer = window.setTimeout(() => {
+      setSplashAutoExited(true);
+      setShowSplash(false);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [splashAutoExiting, splashAutoExited]);
+
+  if (!authReady || isInitialLoading || holdingSignedInSplash) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] text-[var(--mute)]">
-        {t(activeLocale, 'loading')}
-      </div>
+      <SplashScreen
+        locale={activeLocale}
+        loading
+        exiting={splashAutoExiting}
+        onToggleLocale={() => setLocale((l) => (l === 'ar' ? 'en' : 'ar'))}
+        onStart={() => {
+          setSplashAutoExited(true);
+          setShowSplash(false);
+        }}
+      />
     );
   }
 
-  // Unauthenticated Unified Welcome (S01): single sign-in + Doctor Signup Request CTA
+  // Unauthenticated Welcome: animated splash first, then unified sign-in (S01)
   if (!user) {
+    if (showSplash) {
+      return (
+        <SplashScreen
+          locale={locale}
+          onToggleLocale={() => setLocale((l) => (l === 'ar' ? 'en' : 'ar'))}
+          onStart={() => setShowSplash(false)}
+        />
+      );
+    }
     return (
       <WelcomeScreen
         locale={locale}
@@ -642,19 +732,6 @@ function MainApp() {
     );
   }
 
-  if (
-    loadingData &&
-    !needsGooglePhoneVerification &&
-    !pendingDoctorReq &&
-    !rejectedDoctorReq &&
-    (!resolvedRole || (resolvedRole !== 'admin' && !profile))
-  ) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg)] text-[var(--mute)]">
-        {t(activeLocale, 'loading')}
-      </div>
-    );
-  }
 
   if (
     dataError &&
@@ -691,9 +768,9 @@ function MainApp() {
           <div className="max-w-3xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <img
-                src="/app-icon-mark.png"
+                src="/app-icon-mark.png?v=3"
                 alt={t(activeLocale, 'appName')}
-                className="w-8 h-8 rounded-full bg-white p-0.5 ring-1 ring-[var(--line)] object-contain shrink-0"
+                className="w-8 h-8 rounded-xl bg-[var(--sand-card)] ring-1 ring-[var(--line)] object-cover shrink-0"
               />
               <span className="text-lg font-bold text-[var(--primary)]">{t(activeLocale, 'appName')}</span>
             </div>
@@ -926,9 +1003,9 @@ function MainApp() {
             className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink overflow-hidden cursor-pointer text-start"
           >
             <img
-              src="/app-icon-mark.png"
+              src="/app-icon-mark.png?v=3"
               alt={t(activeLocale, 'appName')}
-              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white p-0.5 ring-1 ring-[var(--line)] object-contain shrink-0"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[var(--sand-card)] ring-1 ring-[var(--line)] object-cover shrink-0"
             />
             <span className="text-base sm:text-xl font-bold tracking-tight text-[var(--primary)] whitespace-nowrap shrink-0">
               {t(activeLocale, 'appName')}
@@ -965,7 +1042,7 @@ function MainApp() {
             )}
             {user && (
               <NotificationBellButton
-                items={notifications}
+                items={roleNotifications}
                 locale={activeLocale}
                 active={notificationsOpen}
                 onOpen={() => {
@@ -1104,7 +1181,7 @@ function MainApp() {
             loginRole={resolvedRole}
             isAdmin={isAdmin}
             profile={profile}
-            items={notifications}
+            items={roleNotifications}
             onClose={() => setNotificationsOpen(false)}
             onProfilePatch={(patch) => {
               setProfile((prev) => (prev ? { ...prev, ...patch } : prev));
@@ -1177,6 +1254,7 @@ function MainApp() {
                 onTriggerSafety={openSafety}
                 onReload={() => loadAllUserData(user)}
                 onUpdateProfile={handleUpdateProfile}
+                onPhotoChanged={handlePhotoChanged}
                 onSignOut={() => signOut(auth)}
               />
             )}
@@ -1192,6 +1270,7 @@ function MainApp() {
                 isAdmin={isAdmin}
                 onReload={() => loadAllUserData(user)}
                 onUpdateProfile={handleUpdateProfile}
+                onPhotoChanged={handlePhotoChanged}
                 onOpenNotifications={openNotifications}
                 onSignOut={() => signOut(auth)}
               />
@@ -1207,6 +1286,7 @@ function MainApp() {
                 adminMember={adminMember}
                 isSuperAdmin={isSuperAdmin}
                 onUpdateProfile={handleUpdateProfile}
+                onPhotoChanged={handlePhotoChanged}
                 onOpenNotifications={openNotifications}
                 onSignOut={() => signOut(auth)}
               />
