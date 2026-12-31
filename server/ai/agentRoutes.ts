@@ -1,11 +1,23 @@
 import type { Express } from 'express';
 import { LLM_TIMEOUT, type AIProvider } from './index.ts';
 import { loadSummaryData } from './summaryData.ts';
+import { maskWithRestore } from './privacy.ts';
 import { getAdmin } from '../notify/admin.ts';
 import { addressInstruction, dialectInstruction, modelRisk } from '../risk/ai.ts';
 import type { AddressForm } from '../../src/shared/types.ts';
 
 const ID = /^[a-zA-Z0-9_-]{1,128}$/;
+const ALLOWED_AUDIO_MIME = new Set([
+  'audio/webm',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-m4a',
+  'audio/aac',
+]);
+const MAX_AUDIO_BASE64_LEN = 6_500_000; // ~4.8 MB binary audio (~4–6 min compressed)
 
 function parseAddressForm(value: unknown): AddressForm {
   return value === 'male' || value === 'female' ? value : 'unspecified';
@@ -62,7 +74,10 @@ Rules:
       if (!token) return res.status(401).json({ error: 'Sign in to continue' });
       const admin = adminProvider();
       if (!admin) return res.status(503).json({ error: 'Clinical summaries unavailable' });
-      const identity = await admin.auth.verifyIdToken(token, true).catch(() => null);
+      const identity = await admin.auth.verifyIdToken(token).catch((err) => {
+        console.warn('[pre-visit-summary] verifyIdToken failed:', (err as { code?: string })?.code ?? (err instanceof Error ? err.message : String(err)));
+        return null;
+      });
       if (!identity) return res.status(401).json({ error: 'Sign in again to continue' });
 
       const subjectRef = admin.db.doc(`subjects/${subjectUid}`);
@@ -160,6 +175,213 @@ Note: "dailyIndicators" are single daily items, not validated scale totals; do n
       const timeout = err instanceof Error && err.message === LLM_TIMEOUT;
       console.warn('[pre-visit-summary] Summary request failed');
       return res.status(timeout ? 504 : 500).json({ error: 'Could not generate pre-visit summary' });
+    }
+  });
+
+  // Shared guard for clinician-only note voice/AI endpoints
+  async function verifyDoctorForPatient(
+    req: Parameters<Parameters<Express['post']>[1]>[0],
+    subjectUid: string
+  ): Promise<
+    | { ok: true; knownNames: unknown[] }
+    | { ok: false; status: number; error: string }
+  > {
+    const token = /^Bearer (.+)$/.exec(req.header('authorization') || '')?.[1];
+    if (!token) return { ok: false, status: 401, error: 'Sign in to continue' };
+    const admin = adminProvider();
+    if (!admin) return { ok: false, status: 503, error: 'AI note service unavailable' };
+    const identity = await admin.auth.verifyIdToken(token).catch((err) => {
+      console.warn('[verifyDoctorForPatient] verifyIdToken failed:', (err as { code?: string })?.code ?? (err instanceof Error ? err.message : String(err)));
+      return null;
+    });
+    if (!identity) return { ok: false, status: 401, error: 'Sign in again to continue' };
+
+    const [doctor, subject, link, profile] = await Promise.all([
+      admin.db.doc(`doctors/${identity.uid}`).get(),
+      admin.db.doc(`subjects/${subjectUid}`).get(),
+      admin.db.doc(`links/${subjectUid}_${identity.uid}_doctor`).get(),
+      admin.db.doc(`users/${subjectUid}`).get(),
+    ]);
+
+    const isDemoOwner =
+      subject.get('isSyntheticDemo') === true && subject.get('demoOwnerUid') === identity.uid;
+    const isLinkedVerifiedDoctor =
+      doctor.get('status') === 'verified' &&
+      link.get('status') === 'active' &&
+      link.get('type') === 'doctor' &&
+      link.get('memberUid') === identity.uid &&
+      link.get('subjectUid') === subjectUid;
+    const hasAccess = subject.exists && (isDemoOwner || isLinkedVerifiedDoctor);
+
+    if (!hasAccess) {
+      return { ok: false, status: 403, error: 'You cannot access notes for this patient' };
+    }
+
+    return {
+      ok: true,
+      knownNames: [
+        subject.get('displayName'),
+        profile.get('displayName'),
+        doctor.get('displayName'),
+        identity.name,
+      ],
+    };
+  }
+
+  // 5. Enhance dictated or typed clinical care-team note (grammar, punctuation, sentence structure)
+  app.post('/api/agent/enhance-note', async (req, res) => {
+    try {
+      const { subjectUid, text, language } = req.body ?? {};
+      if (typeof subjectUid !== 'string' || !ID.test(subjectUid)) {
+        return res.status(400).json({ error: 'Invalid patient record' });
+      }
+      if (typeof text !== 'string') {
+        return res.status(400).json({ error: 'Note text is required' });
+      }
+      const trimmed = text.trim();
+      if (trimmed.length < 3 || trimmed.length > 2000) {
+        return res.status(400).json({ error: 'Note text must be between 3 and 2000 characters' });
+      }
+
+      const authCheck = await verifyDoctorForPatient(req, subjectUid);
+      if (!authCheck.ok) {
+        return res.status(authCheck.status).json({ error: authCheck.error });
+      }
+      if (!ai.available) {
+        return res.status(503).json({ error: ai.unavailableReason || 'AI note enhancement unavailable' });
+      }
+
+      const mask = maskWithRestore(authCheck.knownNames)(trimmed);
+      const langHint =
+        language === 'ar'
+          ? 'The note was dictated primarily in Arabic (possibly with English medication names). Output clean, formal, natural Modern Standard Arabic clinical phrasing while keeping English medication names and doses intact.'
+          : language === 'en'
+            ? 'The note was dictated primarily in English. Output clean, grammatical, concise professional clinical English.'
+            : 'Preserve the original language of the note (Arabic, English, or natural mixed Arabic/English clinical phrasing). If Arabic, polish colloquial dictated speech into clear, professional Modern Standard Arabic clinical phrasing while keeping English medication names and doses intact.';
+
+      const placeholderRule =
+        mask.count > 0
+          ? '\n- Keep every masked placeholder (such as __NAME_1__, __PHONE_1__, __EMAIL_1__) that appears in the input EXACTLY verbatim (same spelling and underscores).'
+          : '\n- Do NOT invent or insert any placeholders such as __NAME_1__, __PHONE_1__, or __EMAIL_1__.';
+
+      const systemInstruction = `You are a clinical documentation editor assisting a verified psychiatrist or therapist.
+Your ONLY job is to fix grammar, spelling, punctuation, speech-to-text transcription mistakes, and sentence structure in a private care-team handover note.
+
+STRICT SAFETY & ACCURACY RULES:
+- ${langHint}
+- Preserve 100% of the clinical meaning, facts, symptoms, dates, numbers, dosages, units, frequencies, and negations ("no", "did not", "لا", "لم").
+- NEVER invent, assume, add, or remove any clinical fact, diagnosis, medication, recommendation, or risk assessment.
+- NEVER add greetings, disclaimers, bullet headers not implied by the text, or commentary.${placeholderRule}
+- Keep the enhanced note concise and at most 2000 characters.
+- Combine fragmented dictated clauses into smooth, well-structured complete sentences with proper punctuation (Arabic "،" and "." for Arabic; "," and "." for English).`;
+
+      const parsed = await ai.generateJson<{
+        enhancedText?: unknown;
+        language?: unknown;
+      }>({
+        system: systemInstruction,
+        prompt: `Raw doctor note to edit for grammar and sentence structure:\n"""\n${mask.masked}\n"""`,
+        effort: 'low',
+        preferFast: true,
+        timeoutMs: 25000,
+        schema: {
+          type: 'object',
+          properties: {
+            enhancedText: {
+              type: 'string',
+              description: 'The complete edited note with corrected grammar, punctuation, and sentence structure.',
+            },
+            language: {
+              type: 'string',
+              description: 'Detected language of the note: ar, en, or mixed.',
+            },
+          },
+          required: ['enhancedText', 'language'],
+        },
+      });
+
+      const rawEnhanced = typeof parsed?.enhancedText === 'string' ? parsed.enhancedText.trim() : '';
+      if (!rawEnhanced) {
+        return res.status(502).json({ error: 'Could not enhance note text' });
+      }
+      const restored = mask.restore(rawEnhanced).trim().slice(0, 2000);
+      const detectedLang =
+        parsed?.language === 'ar' || parsed?.language === 'en' || parsed?.language === 'mixed'
+          ? parsed.language
+          : /[\u0600-\u06FF]/.test(restored)
+            ? 'ar'
+            : 'en';
+
+      return res.json({
+        enhancedText: restored,
+        language: detectedLang,
+        changed: restored !== trimmed,
+        modelVersion: ai.modelId,
+      });
+    } catch (err) {
+      const timeout = err instanceof Error && err.message === LLM_TIMEOUT;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const statusCode = (err as { status?: number } | null)?.status;
+      console.warn('[enhance-note] AI request failed:', statusCode ?? '', errMsg);
+      if (timeout) {
+        return res.status(504).json({ error: 'AI request timed out, please retry' });
+      }
+      if (statusCode === 429 || errMsg.includes('429') || errMsg.includes('RESOURCE_EXHAUSTED')) {
+        return res.status(429).json({ error: 'AI rate limit reached. Please wait a few seconds and try again.' });
+      }
+      if (
+        statusCode === 503 ||
+        errMsg.includes('503') ||
+        errMsg.includes('high demand') ||
+        errMsg.includes('UNAVAILABLE')
+      ) {
+        return res.status(503).json({ error: 'AI service is temporarily busy. Please try again in a few seconds.' });
+      }
+      if (errMsg.includes('API_KEY_INVALID') || errMsg.includes('PERMISSION_DENIED')) {
+        return res.status(503).json({ error: 'AI service credentials error on the server.' });
+      }
+      return res.status(500).json({ error: 'Could not enhance note right now. Please try again.' });
+    }
+  });
+
+  // 6. Fallback speech-to-text transcription when browser SpeechRecognition is unavailable
+  app.post('/api/agent/transcribe-note', async (req, res) => {
+    try {
+      const { subjectUid, audioBase64, mimeType, language } = req.body ?? {};
+      if (typeof subjectUid !== 'string' || !ID.test(subjectUid)) {
+        return res.status(400).json({ error: 'Invalid patient record' });
+      }
+      if (typeof audioBase64 !== 'string' || audioBase64.length < 100 || audioBase64.length > MAX_AUDIO_BASE64_LEN) {
+        return res.status(400).json({ error: 'Invalid audio recording size' });
+      }
+      const cleanMime = typeof mimeType === 'string' ? mimeType.split(';')[0].trim().toLowerCase() : '';
+      if (!ALLOWED_AUDIO_MIME.has(cleanMime)) {
+        return res.status(400).json({ error: 'Unsupported audio format' });
+      }
+
+      const authCheck = await verifyDoctorForPatient(req, subjectUid);
+      if (!authCheck.ok) {
+        return res.status(authCheck.status).json({ error: authCheck.error });
+      }
+      if (!ai.available || typeof ai.transcribeAudio !== 'function') {
+        return res.status(503).json({ error: ai.unavailableReason || 'Audio transcription unavailable' });
+      }
+
+      const result = await ai.transcribeAudio({
+        base64Data: audioBase64,
+        mimeType: cleanMime,
+        languageHint: typeof language === 'string' ? language : undefined,
+        timeoutMs: 30000,
+      });
+
+      return res.json({
+        text: result.text.slice(0, 2000),
+        modelVersion: result.modelVersion,
+      });
+    } catch (err) {
+      const timeout = err instanceof Error && err.message === LLM_TIMEOUT;
+      console.warn('[transcribe-note] Audio transcription failed');
+      return res.status(timeout ? 504 : 500).json({ error: 'Could not transcribe audio right now' });
     }
   });
 }

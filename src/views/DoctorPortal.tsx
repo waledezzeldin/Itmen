@@ -807,6 +807,7 @@ export function DoctorPortal({
             doctorUid={profile.uid}
             doctorName={profile.displayName}
             doctorRole={resolveDoctorRole(activeRow.link)}
+            doctorCountry={doctorDoc?.country || profile.country}
             notes={doctorNotes}
             onChanged={() => reloadActiveDoctorNotes(subj.uid)}
           />

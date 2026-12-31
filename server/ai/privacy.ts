@@ -45,3 +45,59 @@ export function serverRedactor(knownNames: readonly unknown[] = []) {
     ).trim().slice(0, limit);
   };
 }
+
+/**
+ * Reversible masking for clinician-authored text (e.g. grammar enhancement of private notes).
+ * Raw emails, phones (never ISO dates), and known patient/doctor names are replaced with
+ * stable placeholders before leaving the server and restored afterwards.
+ */
+export function maskWithRestore(knownNames: readonly unknown[] = []) {
+  const terms = new Set<string>();
+  for (const value of knownNames) {
+    if (typeof value !== 'string') continue;
+    const name = normalize(value).trim().replace(/\s+/g, ' ');
+    if (name.length < 2 || name.length > 160) continue;
+    terms.add(name);
+    for (const part of name.split(/[^\p{L}\p{M}]+/u)) {
+      if (part.length >= 2 && !NAME_PARTICLES.has(part.toLowerCase())) terms.add(part);
+    }
+  }
+  const variants = [...terms].sort((a, b) => b.length - a.length).map((term) =>
+    term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      .replace(/ +/g, '\\s+')
+      .replace(/[اأإآٱ]/g, '[اأإآٱ]')
+      .replace(/[يى]/g, '[يى]')
+  );
+  const names = variants.length
+    ? new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])(?:${variants.join('|')})(?![\\p{L}\\p{M}\\p{N}])`, 'giu')
+    : undefined;
+
+  return (rawInput: string): { masked: string; restore: (text: string) => string; count: number } => {
+    const tokens = new Map<string, string>();
+    let seq = 0;
+    const stash = (prefix: string, original: string): string => {
+      seq += 1;
+      const key = `__${prefix}_${seq}__`;
+      tokens.set(key, original);
+      return key;
+    };
+
+    let masked = rawInput
+      .replace(EMAIL, (m) => stash('EMAIL', m))
+      .replace(DATE_OR_PHONE, (m, date) => (date ? date : stash('PHONE', m)));
+    if (names) {
+      masked = masked.replace(names, (m) => stash('NAME', m));
+    }
+
+    const restore = (text: string): string => {
+      let out = text;
+      for (const [key, original] of tokens.entries()) {
+        out = out.split(key).join(original);
+      }
+      return out;
+    };
+
+    return { masked, restore, count: tokens.size };
+  };
+}
+

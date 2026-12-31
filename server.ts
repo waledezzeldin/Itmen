@@ -22,6 +22,7 @@ const ai = createAIProvider();
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
+  app.use('/api/agent/transcribe-note', express.json({ limit: '8mb' }));
   app.use(express.json({ limit: '512kb' }));
   registerNotifyRoutes(app);
   registerCommissionRoutes(app);

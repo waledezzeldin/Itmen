@@ -28,7 +28,11 @@ type Result = {
 };
 
 class RiskError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
 }
 
 function requireInput(condition: unknown, message: string): asserts condition {
@@ -80,7 +84,10 @@ async function caller(req: Request, admin: ReturnType<typeof getAdmin>) {
   if (!admin) throw new RiskError(503, 'Clinical submissions are temporarily unavailable');
   const token = /^Bearer (.+)$/.exec(req.header('authorization') || '')?.[1];
   if (!token) throw new RiskError(401, 'Sign in to continue');
-  const identity = await admin.auth.verifyIdToken(token, true).catch(() => null);
+  const identity = await admin.auth.verifyIdToken(token).catch((err) => {
+    console.warn('[risk] verifyIdToken failed:', (err as { code?: string })?.code ?? (err instanceof Error ? err.message : String(err)));
+    return null;
+  });
   if (!identity) throw new RiskError(401, 'Sign in again to continue');
   if (!(identity.email_verified || identity.phone_number || DEMO_USERS.has(identity.uid))) {
     throw new RiskError(403, 'A verified account is required');

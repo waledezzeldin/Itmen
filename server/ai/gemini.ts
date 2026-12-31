@@ -10,10 +10,11 @@ import {
 import { safeParseJson } from './util.ts';
 
 const FALLBACK_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const SECONDARY_FAST_MODEL = 'gemini-helium';
 
 function thinkingLevelFor(modelId: string, effort: AIEffort): 'minimal' | 'low' | 'medium' {
   if (modelId === 'gemini-3.5-flash-lite') {
-    return effort === 'medium' ? 'low' : 'minimal';
+    return 'low';
   }
   return effort === 'medium' ? 'medium' : 'low';
 }
@@ -78,6 +79,15 @@ export function createGeminiProvider(opts: GeminiOptions): AIProvider {
       })
     : null;
 
+  // Audio transcription requires v1beta (@google/genai >= 3.0 defaults to v1).
+  const audioClient = opts.apiKey
+    ? new GoogleGenAI({
+        apiKey: opts.apiKey,
+        apiVersion: 'v1beta',
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      })
+    : null;
+
   async function callModel(
     modelId: string,
     req: AIRequest,
@@ -127,20 +137,40 @@ export function createGeminiProvider(opts: GeminiOptions): AIProvider {
     startedAt: number,
     schema?: JsonSchema
   ): Promise<string | undefined> {
-    const elapsed = Date.now() - startedAt;
-    const remainingMs = Math.max(6000, req.timeoutMs - elapsed);
-    try {
-      return await callModel(FALLBACK_GEMINI_MODEL, req, remainingMs, schema);
-    } catch (fallbackErr) {
-      const fbMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
-      const fbStatus = (fallbackErr as { status?: number } | null)?.status;
-      const leftMs = req.timeoutMs - (Date.now() - startedAt);
-      if ((fbStatus === 503 || fbMsg.includes('503')) && leftMs >= 4500) {
-        await new Promise((r) => setTimeout(r, 500));
-        return await callModel(FALLBACK_GEMINI_MODEL, req, leftMs - 500, schema);
+    const backoffMs = [0, 450, 900, 1500];
+    let lastErr: unknown;
+
+    for (let attempt = 0; attempt < backoffMs.length; attempt++) {
+      const waitMs = backoffMs[attempt];
+      const elapsed = Date.now() - startedAt;
+      const budgetLeft = req.timeoutMs - elapsed;
+      if (attempt > 0 && budgetLeft < waitMs + 3000) break;
+      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+
+      const attemptTimeout = Math.max(4000, Math.min(8000, req.timeoutMs - (Date.now() - startedAt)));
+      try {
+        return await callModel(FALLBACK_GEMINI_MODEL, req, attemptTimeout, schema);
+      } catch (err) {
+        lastErr = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        const status = (err as { status?: number } | null)?.status;
+        const retryable =
+          !isFatal(msg) &&
+          (isFallbackWorthy(err) || status === 500 || msg.includes('500') || msg.includes('high demand'));
+        if (!retryable) throw err;
       }
-      throw fallbackErr;
     }
+
+    const leftForSecondary = req.timeoutMs - (Date.now() - startedAt);
+    if (leftForSecondary >= 6000 && opts.modelId !== SECONDARY_FAST_MODEL) {
+      try {
+        return await callModel(SECONDARY_FAST_MODEL, req, leftForSecondary, schema);
+      } catch (secondaryErr) {
+        lastErr = secondaryErr;
+      }
+    }
+
+    throw lastErr;
   }
 
   async function generate(req: AIRequest, schema?: JsonSchema): Promise<string | undefined> {
@@ -148,6 +178,10 @@ export function createGeminiProvider(opts: GeminiOptions): AIProvider {
 
     const hasFallback = opts.modelId !== FALLBACK_GEMINI_MODEL;
     const startedAt = Date.now();
+
+    if (req.preferFast && hasFallback) {
+      return await callFallbackWithRetry(req, startedAt, schema);
+    }
 
     if (hasFallback && startedAt < primaryCooldownUntil) {
       return await callFallbackWithRetry(req, startedAt, schema);
@@ -174,6 +208,54 @@ export function createGeminiProvider(opts: GeminiOptions): AIProvider {
     }
   }
 
+  async function transcribeAudio(params: {
+    base64Data: string;
+    mimeType: string;
+    languageHint?: string;
+    timeoutMs: number;
+  }): Promise<{ text: string; modelVersion: string }> {
+    if (!audioClient || unavailableReason) throw new Error(unavailableReason ?? 'AI unavailable');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error(LLM_TIMEOUT)), params.timeoutMs);
+    const hint = params.languageHint?.startsWith('ar')
+      ? 'Transcribe this spoken clinical note verbatim in Arabic (keep any English medication names or clinical terms as spoken). Return only the transcript text.'
+      : params.languageHint?.startsWith('en')
+        ? 'Transcribe this spoken clinical note verbatim in English (keep any Arabic words if spoken). Return only the transcript text.'
+        : 'Transcribe this spoken clinical note verbatim in the spoken language (Arabic, English, or mixed). Return only the transcript text.';
+    try {
+      const interaction = await audioClient.interactions.create(
+        {
+          model: 'gemini-3.5-transcribe',
+          input: [
+            {
+              type: 'audio',
+              data: params.base64Data,
+              mime_type: params.mimeType,
+            },
+            {
+              type: 'text',
+              text: hint,
+            },
+          ],
+          store: false,
+        },
+        { timeout: params.timeoutMs, maxRetries: 0, signal: controller.signal }
+      );
+      return {
+        text: (interaction.output_text ?? '').trim(),
+        modelVersion: 'gemini-3.5-transcribe',
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (controller.signal.aborted || msg.includes(LLM_TIMEOUT)) {
+        throw new Error(LLM_TIMEOUT);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   return {
     name: 'gemini',
     modelId: opts.modelId,
@@ -185,5 +267,6 @@ export function createGeminiProvider(opts: GeminiOptions): AIProvider {
     async generateJson<T>(req: AIJsonRequest) {
       return safeParseJson<T>(await generate(req, req.schema));
     },
+    transcribeAudio,
   };
 }

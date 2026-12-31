@@ -21,6 +21,8 @@ export interface AIRequest {
   prompt: string;
   effort: AIEffort;
   timeoutMs: number;
+  /** Route directly to the low-latency model (e.g., grammar/punctuation polishing). */
+  preferFast?: boolean;
 }
 
 export interface AIJsonRequest extends AIRequest {
@@ -39,6 +41,13 @@ export interface AIProvider {
   generateText(req: AIRequest): Promise<string>;
   /** Returns the parsed JSON object. Throws on invalid JSON. */
   generateJson<T>(req: AIJsonRequest): Promise<T>;
+  /** Optional server-side speech-to-text fallback for browsers without live SpeechRecognition. */
+  transcribeAudio?(params: {
+    base64Data: string;
+    mimeType: string;
+    languageHint?: string;
+    timeoutMs: number;
+  }): Promise<{ text: string; modelVersion: string }>;
 }
 
 export const LLM_TIMEOUT = 'LLM_TIMEOUT';
